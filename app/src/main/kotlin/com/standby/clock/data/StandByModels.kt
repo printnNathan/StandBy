@@ -123,6 +123,35 @@ data class PhotoFraming(
     val zoom: Float = 1f
 )
 
+enum class PhotoFramingPreset(
+    val label: String,
+    val biasX: Float,
+    val biasY: Float,
+    val minZoom: Float = 1f,
+    val resetZoom: Boolean = false
+) {
+    TOP("Topo", biasX = 0f, biasY = -1f),
+    CENTER("Centro", biasX = 0f, biasY = 0f, resetZoom = true),
+    BOTTOM("Base", biasX = 0f, biasY = 1f),
+    // On 16:9 landscape viewports, portrait/4:3 photos match width exactly at zoom=1f,
+    // so horizontal framing needs a gentle zoom (>= 1.45x) to visibly pan left/right without black bars.
+    LEFT("Esquerda", biasX = -1f, biasY = 0f, minZoom = 1.45f),
+    RIGHT("Direita", biasX = 1f, biasY = 0f, minZoom = 1.45f);
+
+    fun applyTo(current: PhotoFraming): PhotoFraming = PhotoFraming(
+        biasX = biasX,
+        biasY = biasY,
+        zoom = if (resetZoom) 1f else current.zoom.coerceAtLeast(minZoom).coerceIn(1f, 2.5f)
+    )
+
+    companion object {
+        fun match(framing: PhotoFraming): PhotoFramingPreset? = entries.firstOrNull { preset ->
+            kotlin.math.abs(framing.biasX - preset.biasX) < 0.15f &&
+                kotlin.math.abs(framing.biasY - preset.biasY) < 0.15f
+        }
+    }
+}
+
 data class StandByPreferences(
     val defaultMode: StandByMode = StandByMode.WIDGETS,
     val clockStyle: ClockStyle = ClockStyle.FLOAT_BUBBLE,

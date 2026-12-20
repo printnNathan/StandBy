@@ -81,6 +81,7 @@ import coil.compose.AsyncImage
 import com.standby.clock.data.ClockStyle
 import com.standby.clock.data.NightModeOption
 import com.standby.clock.data.PhotoFraming
+import com.standby.clock.data.PhotoFramingPreset
 import com.standby.clock.data.StandByMode
 import com.standby.clock.data.StandByPalettes
 import com.standby.clock.data.WeatherCityPreset
@@ -1052,8 +1053,8 @@ fun SetupDashboardScreen(
                                     .graphicsLayer {
                                         scaleX = activeFraming.zoom
                                         scaleY = activeFraming.zoom
-                                        translationX = -activeFraming.biasX * size.width * ((activeFraming.zoom - 1f) * 0.35f)
-                                        translationY = -activeFraming.biasY * size.height * ((activeFraming.zoom - 1f) * 0.35f)
+                                        translationX = -activeFraming.biasX * size.width * ((activeFraming.zoom - 1f) * 0.5f)
+                                        translationY = -activeFraming.biasY * size.height * ((activeFraming.zoom - 1f) * 0.5f)
                                     }
                             )
                             Text(
@@ -1095,22 +1096,15 @@ fun SetupDashboardScreen(
                             }
                         }
 
+                        val activePreset = PhotoFramingPreset.match(activeFraming)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val presets = listOf(
-                                Triple("Topo", activeFraming.biasX, -1f),
-                                Triple("Centro", 0f, 0f),
-                                Triple("Base", activeFraming.biasX, 1f),
-                                Triple("Esquerda", -1f, activeFraming.biasY),
-                                Triple("Direita", 1f, activeFraming.biasY)
-                            )
-                            presets.forEach { (label, bx, by) ->
-                                val selected = kotlin.math.abs(activeFraming.biasX - bx) < 0.15f &&
-                                    kotlin.math.abs(activeFraming.biasY - by) < 0.15f
+                            PhotoFramingPreset.entries.forEach { preset ->
+                                val selected = activePreset == preset
                                 Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
@@ -1119,15 +1113,53 @@ fun SetupDashboardScreen(
                                         .clickable {
                                             onSetPhotoFraming(
                                                 activePreviewUri,
-                                                activeFraming.copy(biasX = bx, biasY = by)
+                                                preset.applyTo(activeFraming)
                                             )
                                         }
                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
                                     Text(
-                                        text = label,
+                                        text = preset.label,
                                         color = if (selected) accent else TextSecondary,
                                         fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Zoom:",
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            listOf(1.0f to "1.0x", 1.45f to "1.45x", 1.8f to "1.8x", 2.2f to "2.2x").forEach { (zoomVal, label) ->
+                                val selected = kotlin.math.abs(activeFraming.zoom - zoomVal) < 0.12f
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+                                        .border(1.dp, if (selected) accent else HairlineBorder, CircleShape)
+                                        .clickable {
+                                            onSetPhotoFraming(
+                                                activePreviewUri,
+                                                activeFraming.copy(zoom = zoomVal)
+                                            )
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) accent else TextSecondary,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }

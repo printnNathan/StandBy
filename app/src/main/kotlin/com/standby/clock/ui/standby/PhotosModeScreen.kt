@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.standby.clock.data.PhotoFraming
+import com.standby.clock.data.PhotoFramingPreset
 import com.standby.clock.data.StandByPalettes
 import com.standby.clock.data.StandByPreferences
 import kotlinx.coroutines.delay
@@ -221,8 +222,8 @@ fun PhotosModeScreen(
                             val effectiveScale = activeZoom * if (isFramingMode) 1f else kenBurnsScaleState.value
                             scaleX = effectiveScale
                             scaleY = effectiveScale
-                            translationX = -f.biasX * size.width * ((effectiveScale - 1f) * 0.35f)
-                            translationY = -f.biasY * size.height * ((effectiveScale - 1f) * 0.35f)
+                            translationX = -f.biasX * size.width * ((effectiveScale - 1f) * 0.5f)
+                            translationY = -f.biasY * size.height * ((effectiveScale - 1f) * 0.5f)
                             alpha = if (isNightMode) 0.35f else 1f
                         }
                 )
@@ -311,14 +312,20 @@ fun PhotosModeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FramingPresetPill("Topo", draftBiasY <= -0.7f, palette.primary) { draftBiasY = -1f }
-                FramingPresetPill("Centro", draftBiasX in -0.2f..0.2f && draftBiasY in -0.2f..0.2f, palette.primary) {
-                    draftBiasX = 0f
-                    draftBiasY = 0f
+                val draftFraming = PhotoFraming(draftBiasX, draftBiasY, draftZoom)
+                val activePreset = PhotoFramingPreset.match(draftFraming)
+                PhotoFramingPreset.entries.forEach { preset ->
+                    FramingPresetPill(
+                        label = preset.label,
+                        selected = activePreset == preset,
+                        accent = palette.primary
+                    ) {
+                        val updated = preset.applyTo(draftFraming)
+                        draftBiasX = updated.biasX
+                        draftBiasY = updated.biasY
+                        draftZoom = updated.zoom
+                    }
                 }
-                FramingPresetPill("Base", draftBiasY >= 0.7f, palette.primary) { draftBiasY = 1f }
-                FramingPresetPill("Esquerda", draftBiasX <= -0.7f, palette.primary) { draftBiasX = -1f }
-                FramingPresetPill("Direita", draftBiasX >= 0.7f, palette.primary) { draftBiasX = 1f }
 
                 // Zoom - / +
                 Box(

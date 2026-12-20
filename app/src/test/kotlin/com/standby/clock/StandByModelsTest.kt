@@ -4,6 +4,8 @@ import com.standby.clock.data.ChargeType
 import com.standby.clock.data.ClockStyle
 import com.standby.clock.data.DeviceSensorState
 import com.standby.clock.data.NightModeOption
+import com.standby.clock.data.PhotoFraming
+import com.standby.clock.data.PhotoFramingPreset
 import com.standby.clock.data.StandByPalettes
 import com.standby.clock.data.StandByPreferences
 import com.standby.clock.data.WeatherConditionKind
@@ -208,5 +210,35 @@ class StandByModelsTest {
         assertEquals(10, ClockStyle.entries.size)
         assertEquals(10, ClockStyle.entries.map { it.displayName }.distinct().size)
         assertTrue(ClockStyle.entries.all { it.subtitle.isNotBlank() })
+    }
+
+    @Test
+    fun photoFramingPresets_areMutuallyExclusiveAndAutoZoomHorizontalPan() {
+        val start = PhotoFraming()
+
+        val bottom = PhotoFramingPreset.BOTTOM.applyTo(start)
+        assertEquals(PhotoFramingPreset.BOTTOM, PhotoFramingPreset.match(bottom))
+        assertEquals(0f, bottom.biasX)
+        assertEquals(1f, bottom.biasY)
+
+        // Switching from Base -> Esquerda must clear biasY (no dual selection) and apply horizontal zoom
+        val left = PhotoFramingPreset.LEFT.applyTo(bottom)
+        assertEquals(PhotoFramingPreset.LEFT, PhotoFramingPreset.match(left))
+        assertEquals(-1f, left.biasX)
+        assertEquals(0f, left.biasY)
+        assertTrue("Esquerda must zoom >= 1.45x so horizontal pan visibly works in 16:9", left.zoom >= 1.45f)
+
+        val right = PhotoFramingPreset.RIGHT.applyTo(left)
+        assertEquals(PhotoFramingPreset.RIGHT, PhotoFramingPreset.match(right))
+        assertEquals(1f, right.biasX)
+        assertEquals(0f, right.biasY)
+        assertTrue(right.zoom >= 1.45f)
+
+        // Centro resets position and zoom
+        val center = PhotoFramingPreset.CENTER.applyTo(right)
+        assertEquals(PhotoFramingPreset.CENTER, PhotoFramingPreset.match(center))
+        assertEquals(0f, center.biasX)
+        assertEquals(0f, center.biasY)
+        assertEquals(1f, center.zoom)
     }
 }
