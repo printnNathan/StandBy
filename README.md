@@ -4,6 +4,7 @@
 
 **Engenharia reversa nativa do Modo Em Espera (StandBy) do iOS construída em Kotlin + Jetpack Compose.**
 
+[![Android CI](https://img.shields.io/github/actions/workflow/status/printnNathan/StandBy/android-ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=Android%20CI)](https://github.com/printnNathan/StandBy/actions/workflows/android-ci.yml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Android](https://img.shields.io/badge/Android-API%2026--36-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://developer.android.com/)
@@ -12,6 +13,43 @@
 *Conecte o carregador, vire o celular na horizontal e transforme a tela bloqueada em um smart display OLED interativo — sem precisar abrir o app nem desbloquear o aparelho.*
 
 </div>
+
+---
+
+## 📸 Preview Real (Pixel 10 Pro • OLED Dark)
+
+<table align="center">
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/standby-widgets.png" alt="Modo Widgets Smart Stacks" width="100%" /><br/>
+      <sub><b>Modo Widgets (Smart Stacks)</b> — Relógio Analógico + Calendário ao vivo</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/standby-clock-float.png" alt="Relógio Float em Tela Cheia" width="100%" /><br/>
+      <sub><b>Relógio Float</b> — Gradiente orgânico + indicadores verticais</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/standby-clock-flip.png" alt="Relógio Flip Retro" width="100%" /><br/>
+      <sub><b>Relógio Flip Retro</b> — Cartões mecânicos com animação de troca</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/standby-clock-solar.png" alt="Relógio Solar Glow" width="100%" /><br/>
+      <sub><b>Relógio Solar Glow</b> — Aura luminosa minimalista sobre OLED puro</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/standby-photos.png" alt="Modo Fotos e Arte Ambiente" width="100%" /><br/>
+      <sub><b>Modo Fotos & Ambiente</b> — Artes procedurais + Android Photo Picker</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/dashboard.png" alt="Painel de Controle e Ativação Automática" width="44%" /><br/>
+      <sub><b>Central de Controle</b> — Preview ao vivo, sensores e setup em 1 toque</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
