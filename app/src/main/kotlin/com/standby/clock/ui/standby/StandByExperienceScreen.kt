@@ -1,0 +1,575 @@
+package com.standby.clock.ui.standby
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.standby.clock.data.ClockStyle
+import com.standby.clock.data.NightModeOption
+import com.standby.clock.data.StandByMode
+import com.standby.clock.data.StandByPalettes
+import com.standby.clock.ui.StandByUiState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.cos
+import kotlin.math.sin
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun StandByExperienceScreen(
+    uiState: StandByUiState,
+    isExiting: Boolean = false,
+    onSelectClockStyle: (ClockStyle) -> Unit,
+    onSelectAccent: (String) -> Unit,
+    onSelectMode: (StandByMode) -> Unit,
+    onSetNightModeOption: (NightModeOption) -> Unit,
+    onSetRedTintInNightMode: (Boolean) -> Unit,
+    onSet24Hour: (Boolean) -> Unit,
+    onSetShowSeconds: (Boolean) -> Unit,
+    onSetOledProtection: (Boolean) -> Unit,
+    onSelectAmbientWallpaper: (Int) -> Unit,
+    onToggleTimer: () -> Unit,
+    onResetTimer: () -> Unit,
+    onAdjustTimerMinutes: (Int) -> Unit,
+    onToggleStopwatch: () -> Unit,
+    onResetStopwatch: () -> Unit,
+    onPickPhotos: (() -> Unit)?,
+    onExit: () -> Unit
+) {
+    val prefs = uiState.preferences
+    val isNightMode = uiState.isNightModeActive
+    val effectivePalette = if (isNightMode) StandByPalettes.NightRed else prefs.accentPalette
+    val now by rememberCurrentDateTime(refreshMs = 100L)
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    val modes = StandByMode.entries
+    val initialPage = modes.indexOf(prefs.defaultMode).coerceAtLeast(0)
+    val horizontalPagerState = rememberPagerState(initialPage = initialPage) { modes.size }
+
+    var showHud by remember { mutableStateOf(false) }
+    var showCustomizeSheet by remember { mutableStateOf(false) }
+
+    // Persist chosen mode as the user swipes horizontally between Widgets / Photos / Clocks
+    LaunchedEffect(horizontalPagerState.settledPage) {
+        val settled = modes[horizontalPagerState.settledPage]
+        if (settled != prefs.defaultMode) {
+            onSelectMode(settled)
+        }
+    }
+
+    // Auto-hide minimal floating HUD after 4 seconds
+    LaunchedEffect(showHud, showCustomizeSheet) {
+        if (showHud && !showCustomizeSheet) {
+            delay(4_000L)
+            showHud = false
+        }
+    }
+
+    // OLED Burn-in Protection: gentle periodic pixel shift (every 45 seconds)
+    var burnInStep by remember { mutableIntStateOf(0) }
+    LaunchedEffect(prefs.oledBurnInProtection) {
+        if (prefs.oledBurnInProtection) {
+            while (true) {
+                delay(45_000L)
+                burnInStep = (burnInStep + 1) % 12
+            }
+        } else {
+            burnInStep = 0
+        }
+    }
+
+    val targetOffsetX = if (prefs.oledBurnInProtection) (sin(burnInStep * 0.52) * 5.0).dp else 0.dp
+    val targetOffsetY = if (prefs.oledBurnInProtection) (cos(burnInStep * 0.52) * 4.0).dp else 0.dp
+    val burnInOffsetX by animateDpAsState(targetOffsetX, tween(1800), label = "oled_x")
+    val burnInOffsetY by animateDpAsState(targetOffsetY, tween(1800), label = "oled_y")
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    if (showCustomizeSheet) {
+                        showCustomizeSheet = false
+                    } else {
+                        showHud = !showHud
+                    }
+                },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    showCustomizeSheet = true
+                    showHud = false
+                }
+            )
+    ) {
+        // Wait until Android finishes rotating the window to landscape before revealing UI,
+        // and smoothly melt scale + alpha into pure OLED black when rotating back to vertical.
+        val isLandscapeReady = maxWidth > maxHeight
+        val shouldShowContent = isLandscapeReady && !isExiting
+
+        val contentAlpha by animateFloatAsState(
+            targetValue = if (shouldShowContent) 1f else 0f,
+            animationSpec = tween(
+                durationMillis = if (shouldShowContent) 340 else 320,
+                easing = FastOutSlowInEasing
+            ),
+            label = "standby_alpha"
+        )
+        val contentScale by animateFloatAsState(
+            targetValue = if (shouldShowContent) 1f else 0.91f,
+            animationSpec = tween(
+                durationMillis = if (shouldShowContent) 380 else 340,
+                easing = FastOutSlowInEasing
+            ),
+            label = "standby_scale"
+        )
+
+        if (isLandscapeReady || contentAlpha > 0.01f) {
+            // Main 3-mode Horizontal Pager with OLED micro-drift and silky enter/exit choreography
+            HorizontalPager(
+                state = horizontalPagerState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = contentAlpha
+                        scaleX = contentScale
+                        scaleY = contentScale
+                    }
+                    .offset(x = burnInOffsetX, y = burnInOffsetY)
+            ) { page ->
+                when (modes[page]) {
+                    StandByMode.WIDGETS -> WidgetsModeScreen(
+                        preferences = prefs,
+                        sensors = uiState.sensors,
+                        tools = uiState.tools,
+                        isNightMode = isNightMode,
+                        now = now,
+                        onToggleTimer = onToggleTimer,
+                        onResetTimer = onResetTimer,
+                        onAdjustTimerMinutes = onAdjustTimerMinutes,
+                        onToggleStopwatch = onToggleStopwatch,
+                        onResetStopwatch = onResetStopwatch
+                    )
+                    StandByMode.PHOTOS -> PhotosModeScreen(
+                        preferences = prefs,
+                        isNightMode = isNightMode,
+                        now = now,
+                        onSelectAmbientWallpaper = onSelectAmbientWallpaper,
+                        onPickPhotos = onPickPhotos
+                    )
+                    StandByMode.CLOCKS -> ClocksModeScreen(
+                        preferences = prefs,
+                        sensors = uiState.sensors,
+                        isNightMode = isNightMode,
+                        now = now,
+                        onClockStyleChanged = onSelectClockStyle
+                    )
+                }
+            }
+        }
+
+        // Minimal translucent HUD revealed on tap (auto-hides)
+        AnimatedVisibility(
+            visible = showHud && !showCustomizeSheet,
+            enter = fadeIn(tween(220)) + slideInVertically { -it / 2 },
+            exit = fadeOut(tween(260)) + slideOutVertically { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xD9161619))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                modes.forEachIndexed { idx, mode ->
+                    val selected = horizontalPagerState.currentPage == idx
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) effectivePalette.primary.copy(alpha = 0.24f)
+                                else Color.Transparent
+                            )
+                            .clickable {
+                                scope.launch { horizontalPagerState.animateScrollToPage(idx) }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = mode.displayName,
+                            color = if (selected) effectivePalette.primary else Color.White.copy(alpha = 0.72f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(4.dp))
+
+                // Quick Night Mode toggle
+                HudIconButton(
+                    highlighted = isNightMode,
+                    accent = effectivePalette.primary,
+                    onClick = {
+                        val next = when (prefs.nightModeOption) {
+                            NightModeOption.ALWAYS_ON -> NightModeOption.OFF
+                            NightModeOption.OFF -> NightModeOption.AUTO
+                            NightModeOption.AUTO -> NightModeOption.ALWAYS_ON
+                        }
+                        onSetNightModeOption(next)
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bedtime,
+                        contentDescription = "Modo Noturno",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                // Customize button
+                HudIconButton(
+                    highlighted = false,
+                    accent = effectivePalette.primary,
+                    onClick = {
+                        showHud = false
+                        showCustomizeSheet = true
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = "Personalizar",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                // Exit button
+                HudIconButton(
+                    highlighted = false,
+                    accent = Color.White,
+                    onClick = onExit
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Sair",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        // Long-press hint toast when HUD is open
+        AnimatedVisibility(
+            visible = showHud && !showCustomizeSheet,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp)
+        ) {
+            Text(
+                text = "Deslize ↔ para modos  •  Segure a tela para personalizar",
+                color = Color.White.copy(alpha = 0.55f),
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xAA121214))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+        }
+
+        // Glassmorphic In-StandBy Customization Panel (opened by Long-Press or HUD button)
+        AnimatedVisibility(
+            visible = showCustomizeSheet,
+            enter = fadeIn(tween(220)) + slideInVertically { it / 2 },
+            exit = fadeOut(tween(200)) + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            StandByCustomizationPanel(
+                uiState = uiState,
+                onSelectAccent = onSelectAccent,
+                onSelectClockStyle = onSelectClockStyle,
+                onSetNightModeOption = onSetNightModeOption,
+                onSetRedTintInNightMode = onSetRedTintInNightMode,
+                onSet24Hour = onSet24Hour,
+                onSetShowSeconds = onSetShowSeconds,
+                onSetOledProtection = onSetOledProtection,
+                onPickPhotos = onPickPhotos,
+                onClose = { showCustomizeSheet = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun HudIconButton(
+    highlighted: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(if (highlighted) accent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides if (highlighted) accent else Color.White
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StandByCustomizationPanel(
+    uiState: StandByUiState,
+    onSelectAccent: (String) -> Unit,
+    onSelectClockStyle: (ClockStyle) -> Unit,
+    onSetNightModeOption: (NightModeOption) -> Unit,
+    onSetRedTintInNightMode: (Boolean) -> Unit,
+    onSet24Hour: (Boolean) -> Unit,
+    onSetShowSeconds: (Boolean) -> Unit,
+    onSetOledProtection: (Boolean) -> Unit,
+    onPickPhotos: (() -> Unit)?,
+    onClose: () -> Unit
+) {
+    val prefs = uiState.preferences
+    val accent = if (uiState.isNightModeActive) StandByPalettes.NightRed.primary else prefs.accentPalette.primary
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Color(0xEB151518))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Personalizar StandBy",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.2f))
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Concluir",
+                    color = accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Row 1: Color Swatches + Clock Styles
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StandByPalettes.all.forEach { palette ->
+                val selected = palette.id == prefs.accentThemeId
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .border(
+                            width = if (selected) 2.5.dp else 1.dp,
+                            color = if (selected) Color.White else Color.White.copy(alpha = 0.2f),
+                            shape = CircleShape
+                        )
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                        .background(palette.primary)
+                        .clickable { onSelectAccent(palette.id) }
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            ClockStyle.entries.forEach { style ->
+                val selected = style == prefs.clockStyle
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (selected) accent else Color.White.copy(alpha = 0.08f))
+                        .clickable { onSelectClockStyle(style) }
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = style.displayName,
+                        color = if (selected) Color.Black else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // Row 2: Toggles & Night Mode
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            NightModeOption.entries.forEach { option ->
+                val selected = prefs.nightModeOption == option
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (selected) Color(0xFFFF2B2B).copy(alpha = 0.24f)
+                            else Color.White.copy(alpha = 0.06f)
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) Color(0xFFFF2B2B) else Color.Transparent,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable { onSetNightModeOption(option) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Noturno: ${option.displayName}",
+                        color = if (selected) Color(0xFFFF5A5A) else Color.White.copy(alpha = 0.8f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            CompactToggleChip("Filtro vermelho", prefs.redTintInNightMode, accent, onSetRedTintInNightMode)
+            CompactToggleChip("24h", prefs.use24HourFormat, accent, onSet24Hour)
+            CompactToggleChip("Segundos", prefs.showSeconds, accent, onSetShowSeconds)
+            CompactToggleChip("Anti Burn-in", prefs.oledBurnInProtection, accent, onSetOledProtection)
+
+            if (onPickPhotos != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.18f))
+                        .clickable(onClick = onPickPhotos)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                    Text("Escolher Fotos", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactToggleChip(
+    label: String,
+    checked: Boolean,
+    accent: Color,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(text = label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black,
+                checkedTrackColor = accent
+            ),
+            modifier = Modifier.height(28.dp)
+        )
+    }
+}
