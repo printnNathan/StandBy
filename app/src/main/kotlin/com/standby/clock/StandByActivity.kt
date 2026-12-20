@@ -3,6 +3,8 @@ package com.standby.clock
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
@@ -12,11 +14,8 @@ import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,14 +79,6 @@ class StandByActivity : ComponentActivity() {
                         }
                     }
                 )
-            }
-
-            val photoPickerLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
-            ) { uris ->
-                if (uris.isNotEmpty()) {
-                    viewModel.savePickedPhotos(uris)
-                }
             }
 
             // Relax from locked single-side landscape to sensorLandscape after transition completes
@@ -166,11 +157,8 @@ class StandByActivity : ComponentActivity() {
                     onAdjustTimerMinutes = viewModel::adjustTimerMinutes,
                     onToggleStopwatch = viewModel::toggleStopwatch,
                     onResetStopwatch = viewModel::resetStopwatch,
-                    onPickPhotos = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
+                    onPickPhotos = { requestPhotoSelectionFromStandBy() },
+                    onClearPhotos = viewModel::clearPhotos,
                     onExit = triggerSmoothManualExit
                 )
             }
@@ -223,6 +211,39 @@ class StandByActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
         }
+    }
+
+    /**
+     * Android's system Photo Picker cannot run over a locked screen (security restriction),
+     * and singleInstance activities conflict with startActivityForResult.
+     * When locked, cleanly prompt native unlock first, then route to MainActivity to open
+     * the Photo Picker and return right back to StandBy with the new photos.
+     */
+    private fun requestPhotoSelectionFromStandBy() {
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (keyguardManager.isKeyguardLocked) {
+            keyguardManager.requestDismissKeyguard(
+                this,
+                object : KeyguardManager.KeyguardDismissCallback() {
+                    override fun onDismissSucceeded() {
+                        runOnUiThread { openMainActivityPhotoPicker() }
+                    }
+                }
+            )
+        } else {
+            openMainActivityPhotoPicker()
+        }
+    }
+
+    private fun openMainActivityPhotoPicker() {
+        StandBySessionTracker.onManuallyDismissed()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(MainActivity.EXTRA_OPEN_PHOTO_PICKER, true)
+            putExtra(MainActivity.EXTRA_RETURN_TO_STANDBY, true)
+        }
+        startActivity(intent)
+        finishWithSmoothTransition()
     }
 
     private fun applyInitialLandscapeOrientation(intent: Intent?) {

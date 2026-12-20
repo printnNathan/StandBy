@@ -2,6 +2,8 @@ package com.standby.clock.ui
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +16,7 @@ import com.standby.clock.data.StandByPreferencesRepository
 import com.standby.clock.engine.StandByMonitorService
 import com.standby.clock.engine.StandBySensorMonitor
 import com.standby.clock.engine.StandBySessionTracker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,10 +24,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 
 data class InteractiveToolsState(
     val timerTotalSeconds: Int = 25 * 60,
@@ -238,22 +246,68 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         repository.setAmbientWallpaperIndex(index)
     }
 
-    fun savePickedPhotos(uris: List<Uri>) = viewModelScope.launch {
-        val resolver = getApplication<Application>().contentResolver
-        uris.forEach { uri ->
-            runCatching {
-                resolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+    fun savePickedPhotos(uris: List<Uri>, onCompleted: (() -> Unit)? = null) = viewModelScope.launch {
+        val savedPaths = withContext(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val resolver = app.contentResolver
+            val photosDir = File(app.filesDir, "standby_photos").apply { mkdirs() }
+
+            uris.mapNotNull { uri ->
+                copyAndOptimizePhoto(resolver, uri, photosDir) ?: run {
+                    // Fallback to direct URI with persistable permission if decoding fails
+                    runCatching {
+                        resolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                    uri.toString()
+                }
             }
         }
-        repository.setPhotoUris(uris.map { it.toString() })
+
+        if (savedPaths.isNotEmpty()) {
+            val existing = repository.preferencesFlow.first().photoUris
+            val merged = (existing + savedPaths).distinct().takeLast(30)
+            repository.setPhotoUris(merged)
+        }
+        onCompleted?.invoke()
     }
 
     fun clearPhotos() = viewModelScope.launch {
+        withContext(Dispatchers.IO) {
+            val photosDir = File(getApplication<Application>().filesDir, "standby_photos")
+            photosDir.listFiles()?.forEach { runCatching { it.delete() } }
+        }
         repository.setPhotoUris(emptyList())
     }
+
+    private fun copyAndOptimizePhoto(
+        resolver: android.content.ContentResolver,
+        uri: Uri,
+        targetDir: File
+    ): String? = runCatching {
+        // Read bounds first to avoid OOM on high-MP phone cameras
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
+        val maxDim = 1920
+        var sampleSize = 1
+        while (boundsOpts.outWidth / sampleSize > maxDim * 2 || boundsOpts.outHeight / sampleSize > maxDim * 2) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = resolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, decodeOpts)
+        } ?: return null
+
+        val outFile = File(targetDir, "photo_${UUID.randomUUID()}.jpg")
+        FileOutputStream(outFile).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        }
+        bitmap.recycle()
+        Uri.fromFile(outFile).toString()
+    }.getOrNull()
 
     // --- Interactive Focus Timer controls ---
 

@@ -91,6 +91,7 @@ fun StandByExperienceScreen(
     onToggleStopwatch: () -> Unit,
     onResetStopwatch: () -> Unit,
     onPickPhotos: (() -> Unit)?,
+    onClearPhotos: (() -> Unit)? = null,
     onExit: () -> Unit
 ) {
     val prefs = uiState.preferences
@@ -361,6 +362,7 @@ fun StandByExperienceScreen(
                 onSetShowSeconds = onSetShowSeconds,
                 onSetOledProtection = onSetOledProtection,
                 onPickPhotos = onPickPhotos,
+                onClearPhotos = onClearPhotos,
                 onClose = { showCustomizeSheet = false }
             )
         }
@@ -401,6 +403,7 @@ private fun StandByCustomizationPanel(
     onSetShowSeconds: (Boolean) -> Unit,
     onSetOledProtection: (Boolean) -> Unit,
     onPickPhotos: (() -> Unit)?,
+    onClearPhotos: (() -> Unit)?,
     onClose: () -> Unit
 ) {
     val prefs = uiState.preferences
@@ -539,7 +542,19 @@ private fun StandByCustomizationPanel(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                    Text("Escolher Fotos", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Adicionar Fotos", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (onClearPhotos != null && prefs.photoUris.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable(onClick = onClearPhotos)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Limpar Fotos", color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }

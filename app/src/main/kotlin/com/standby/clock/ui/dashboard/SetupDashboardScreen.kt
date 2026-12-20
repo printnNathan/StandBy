@@ -626,32 +626,52 @@ fun SetupDashboardScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (prefs.photoUris.isEmpty()) "Selecionar Fotos da Galeria"
-                        else "${prefs.photoUris.size} foto(s) selecionada(s)",
+                        else "${prefs.photoUris.size} foto(s) no StandBy",
                         color = TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Usa o seletor nativo do Android (sem permissões invasivas).",
+                        text = if (prefs.photoUris.isEmpty()) "Usa o seletor nativo do Android (sem permissões invasivas)."
+                        else "Toque para adicionar mais fotos à galeria do StandBy.",
                         color = TextSecondary,
                         fontSize = 12.sp
                     )
                 }
                 if (prefs.photoUris.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .clickable(onClick = onClearPhotos),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Limpar fotos",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.18f))
+                                .clickable(onClick = onPickPhotos)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "+ Fotos",
+                                color = accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .clickable(onClick = onClearPhotos),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Limpar fotos",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 } else {
                     Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextSecondary)

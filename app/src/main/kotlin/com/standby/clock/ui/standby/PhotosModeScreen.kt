@@ -222,7 +222,7 @@ fun PhotosModeScreen(
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = "Foto ${currentPhotoIndex + 1} / ${preferences.photoUris.size}  •  Toque p/ trocar",
+                        text = "Foto ${currentPhotoIndex + 1} / ${preferences.photoUris.size}  •  Próxima",
                         color = if (isNightMode) palette.primary else Color.White.copy(alpha = 0.85f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -248,30 +248,30 @@ fun PhotosModeScreen(
                         fontWeight = FontWeight.Medium
                     )
                 }
+            }
 
-                if (onPickPhotos != null) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(palette.primary.copy(alpha = 0.22f))
-                            .clickable(onClick = onPickPhotos)
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
-                            contentDescription = "Escolher Fotos",
-                            tint = palette.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Usar minhas fotos",
-                            color = palette.primary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+            if (onPickPhotos != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.primary.copy(alpha = 0.24f))
+                        .clickable(onClick = onPickPhotos)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = "Adicionar fotos",
+                        tint = palette.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (hasCustomPhotos) "+ Fotos" else "Usar minhas fotos",
+                        color = palette.primary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
