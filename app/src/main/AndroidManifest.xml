@@ -37,6 +37,12 @@
         </activity>
 
         <activity
+            android:name=".PhotoPickerBridgeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.StandBy" />
+
+        <activity
             android:name=".StandByActivity"
             android:exported="false"
             android:excludeFromRecents="true"

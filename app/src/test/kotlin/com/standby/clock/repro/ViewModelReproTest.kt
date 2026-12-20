@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,14 +103,12 @@ class ViewModelReproTest {
                 android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
         }
-        vm.savePickedPhotos(uris)
-        Thread.sleep(250)
+        runBlocking { vm.savePickedPhotos(uris).join() }
         idle()
         val granted = app.contentResolver.persistedUriPermissions.map { it.uri }
         assertTrue("precondition: URIs were persisted (got $granted)", granted.containsAll(uris))
 
-        vm.clearPhotos()
-        Thread.sleep(250)
+        runBlocking { vm.clearPhotos().join() }
         idle()
         val stillGranted = app.contentResolver.persistedUriPermissions.map { it.uri }.filter { it in uris }
         assertTrue(

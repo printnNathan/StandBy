@@ -1,12 +1,17 @@
 package com.standby.clock.engine
 
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.service.dreams.DreamService
 import android.view.WindowManager
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -36,6 +41,16 @@ class StandByDreamService : DreamService(), LifecycleOwner, SavedStateRegistryOw
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
     private val store = ViewModelStore()
+    // SEC-08 fix: default to locked=true in DreamService so private data/alerts never leak on startup
+    private val isDeviceLockedState = mutableStateOf(true)
+    private val isDeviceSecureState = mutableStateOf(true)
+    private var lockReceiverRegistered = false
+
+    private val lockStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshLockState()
+        }
+    }
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val savedStateRegistry: SavedStateRegistry
@@ -53,6 +68,8 @@ class StandByDreamService : DreamService(), LifecycleOwner, SavedStateRegistryOw
         isInteractive = true
         isFullscreen = true
         isScreenBright = true
+        refreshLockState()
+        registerKeyguardObserver()
 
         window?.let { win ->
             win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -86,11 +103,10 @@ class StandByDreamService : DreamService(), LifecycleOwner, SavedStateRegistryOw
                 }
 
                 StandByTheme(darkTheme = true) {
-                    val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                     StandByExperienceScreen(
                         uiState = state,
-                        isDeviceLocked = km?.isKeyguardLocked == true,
-                        isDeviceSecure = km?.isDeviceSecure == true,
+                        isDeviceLocked = isDeviceLockedState.value,
+                        isDeviceSecure = isDeviceSecureState.value,
                         allowImmediatePortraitFallback = true,
                         onSelectClockStyle = viewModel::setClockStyle,
                         onSelectAccent = viewModel::setAccentTheme,
@@ -123,20 +139,53 @@ class StandByDreamService : DreamService(), LifecycleOwner, SavedStateRegistryOw
 
     override fun onDreamingStarted() {
         super.onDreamingStarted()
+        refreshLockState()
+        StandBySessionTracker.isStandByVisible = true
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
     }
 
     override fun onDreamingStopped() {
+        StandBySessionTracker.isStandByVisible = false
+        // SEC-08 fix: clear cached alert when Dream stops so stale alerts never reappear
+        StandByMediaAndAlertsHub.dismissCurrentAlert()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         super.onDreamingStopped()
     }
 
     override fun onDetachedFromWindow() {
+        unregisterKeyguardObserver()
+        StandByMediaAndAlertsHub.dismissCurrentAlert()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         store.clear()
         super.onDetachedFromWindow()
+    }
+
+    private fun refreshLockState() {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        // Fail-closed: if KeyguardManager is unavailable, treat Dream as locked & secure
+        isDeviceLockedState.value = km?.isKeyguardLocked ?: true
+        isDeviceSecureState.value = km?.isDeviceSecure ?: true
+    }
+
+    private fun registerKeyguardObserver() {
+        if (!lockReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            ContextCompat.registerReceiver(this, lockStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            lockReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterKeyguardObserver() {
+        if (lockReceiverRegistered) {
+            runCatching { unregisterReceiver(lockStateReceiver) }
+            lockReceiverRegistered = false
+        }
     }
 
     private fun applyDreamBrightness(dim: Boolean) {

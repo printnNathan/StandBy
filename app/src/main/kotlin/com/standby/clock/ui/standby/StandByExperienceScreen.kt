@@ -1,5 +1,7 @@
 package com.standby.clock.ui.standby
 
+import android.app.KeyguardManager
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -60,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +75,7 @@ import com.standby.clock.data.NightModeOption
 import com.standby.clock.data.PhotoFraming
 import com.standby.clock.data.StandByMode
 import com.standby.clock.data.StandByPalettes
+import com.standby.clock.engine.StandByMediaAndAlertsHub
 import com.standby.clock.ui.StandByUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -315,18 +319,26 @@ fun StandByExperienceScreen(
             }
         }
 
-        // iOS-style Minimal Live Notification Alert Banner (with Lockscreen Privacy Mode)
-        val liveAlert = uiState.latestAlert
+        // iOS-style Minimal Live Notification Alert Banner (with SEC-08 Lockscreen Privacy Mode)
+        val context = LocalContext.current
+        val liveKm = remember(context) {
+            context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        }
+        val effectiveLockedForAlert = isDeviceLocked || (liveKm?.isKeyguardLocked == true)
+        val resolvedAlert = StandByMediaAndAlertsHub.resolveDisplayAlert(
+            alert = uiState.latestAlert,
+            isDeviceLocked = effectiveLockedForAlert,
+            hideAlertContentWhenLocked = prefs.hideAlertContentWhenLocked
+        )
         AnimatedVisibility(
-            visible = shouldShowContent && liveAlert != null && !showHud && !showCustomizeSheet,
+            visible = shouldShowContent && resolvedAlert != null && !showHud && !showCustomizeSheet,
             enter = fadeIn(tween(260)) + slideInVertically { -it },
             exit = fadeOut(tween(240)) + slideOutVertically { -it },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 18.dp, start = 40.dp, end = 40.dp)
         ) {
-            if (liveAlert != null) {
-                val hidePrivate = isDeviceLocked && prefs.hideAlertContentWhenLocked
+            if (resolvedAlert != null) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(28.dp))
@@ -345,7 +357,7 @@ fun StandByExperienceScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (hidePrivate) Icons.Rounded.Lock else Icons.Rounded.Notifications,
+                            imageVector = if (resolvedAlert.isRedacted) Icons.Rounded.Lock else Icons.Rounded.Notifications,
                             contentDescription = null,
                             tint = effectivePalette.primary,
                             modifier = Modifier.size(19.dp)
@@ -353,7 +365,7 @@ fun StandByExperienceScreen(
                     }
                     Column(modifier = Modifier.weight(1f, fill = false)) {
                         Text(
-                            text = liveAlert.appName.uppercase(),
+                            text = resolvedAlert.appName.uppercase(),
                             color = effectivePalette.primary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -361,16 +373,16 @@ fun StandByExperienceScreen(
                             maxLines = 1
                         )
                         Text(
-                            text = if (hidePrivate) "Nova notificação • Desbloqueie para ler" else liveAlert.title,
+                            text = resolvedAlert.title,
                             color = Color.White,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (!hidePrivate && liveAlert.message.isNotBlank()) {
+                        if (resolvedAlert.message.isNotBlank()) {
                             Text(
-                                text = liveAlert.message,
+                                text = resolvedAlert.message,
                                 color = Color.White.copy(alpha = 0.78f),
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -517,6 +529,7 @@ fun StandByExperienceScreen(
         ) {
             StandByCustomizationPanel(
                 uiState = uiState,
+                isDeviceLocked = isDeviceLocked,
                 onSelectAccent = onSelectAccent,
                 onSelectClockStyle = onSelectClockStyle,
                 onSetNightModeOption = onSetNightModeOption,
@@ -640,6 +653,7 @@ private fun HudIconButton(
 @Composable
 private fun StandByCustomizationPanel(
     uiState: StandByUiState,
+    isDeviceLocked: Boolean,
     onSelectAccent: (String) -> Unit,
     onSelectClockStyle: (ClockStyle) -> Unit,
     onSetNightModeOption: (NightModeOption) -> Unit,
@@ -791,15 +805,43 @@ private fun StandByCustomizationPanel(
                 }
             }
 
-            if (onClearPhotos != null && prefs.photoUris.isNotEmpty()) {
+            // SEC-09 fix: hide "Limpar Fotos" whenever the device is locked, and require explicit confirmation
+            if (onClearPhotos != null && !isDeviceLocked && prefs.photoUris.isNotEmpty()) {
+                var confirmingClear by remember { mutableStateOf(false) }
+                LaunchedEffect(confirmingClear) {
+                    if (confirmingClear) {
+                        delay(4_000L)
+                        confirmingClear = false
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable(onClick = onClearPhotos)
+                        .background(
+                            if (confirmingClear) Color(0xFFFF3B30).copy(alpha = 0.28f)
+                            else Color.White.copy(alpha = 0.08f)
+                        )
+                        .border(
+                            1.dp,
+                            if (confirmingClear) Color(0xFFFF453A) else Color.Transparent,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable {
+                            if (confirmingClear) {
+                                confirmingClear = false
+                                onClearPhotos()
+                            } else {
+                                confirmingClear = true
+                            }
+                        }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Text("Limpar Fotos", color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = if (confirmingClear) "Confirmar limpar?" else "Limpar Fotos",
+                        color = if (confirmingClear) Color(0xFFFF6961) else Color.White.copy(alpha = 0.78f),
+                        fontSize = 12.sp,
+                        fontWeight = if (confirmingClear) FontWeight.Bold else FontWeight.Medium
+                    )
                 }
             }
         }

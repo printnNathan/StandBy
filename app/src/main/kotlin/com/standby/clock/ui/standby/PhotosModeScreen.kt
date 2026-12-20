@@ -67,6 +67,7 @@ import com.standby.clock.data.StandByPalettes
 import com.standby.clock.data.StandByPreferences
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
+import java.util.Locale
 
 private data class AmbientArt(
     val title: String,
@@ -278,7 +279,7 @@ fun PhotosModeScreen(
                 .padding(start = 24.dp, top = 26.dp)
         ) {
             Text(
-                text = "Arraste a foto para posicionar • Pinça para zoom (${String.format("%.1fx", draftZoom)})",
+                text = "Arraste a foto para posicionar • Pinça para zoom (${String.format(Locale.US, "%.1fx", draftZoom)})",
                 color = Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,

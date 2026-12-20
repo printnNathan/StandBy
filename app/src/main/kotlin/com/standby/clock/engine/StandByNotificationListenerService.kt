@@ -9,9 +9,9 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
-import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationManagerCompat
 
 /**
  * Official Android NotificationListenerService powering two flagship StandBy features:
@@ -101,13 +101,20 @@ class StandByNotificationListenerService : NotificationListenerService() {
         if (title.isBlank() && text.isBlank()) return
 
         val appLabel = resolveAppLabel(sbn.packageName)
+        val publicExtras = notification.publicVersion?.extras
+        val publicTitle = publicExtras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()?.takeIf { it.isNotBlank() }
+        val publicMessage = publicExtras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()?.takeIf { it.isNotBlank() }
+
         StandByMediaAndAlertsHub.postLiveAlert(
             LiveAlertItem(
                 id = "${sbn.key}_${sbn.postTime}",
                 appName = appLabel,
                 title = title.ifBlank { appLabel },
                 message = text,
-                timestampMs = sbn.postTime
+                timestampMs = sbn.postTime,
+                visibility = notification.visibility,
+                publicTitle = publicTitle,
+                publicMessage = publicMessage
             )
         )
     }
@@ -193,12 +200,14 @@ class StandByNotificationListenerService : NotificationListenerService() {
     }
 
     companion object {
+        /**
+         * BUG-12 fix: use NotificationManagerCompat.getEnabledListenerPackages() instead of
+         * substring contains() so sibling packages with a matching prefix never false-positive.
+         */
         fun isNotificationAccessEnabled(context: Context): Boolean {
-            val enabled = Settings.Secure.getString(
-                context.contentResolver,
-                "enabled_notification_listeners"
-            ) ?: return false
-            return enabled.contains(context.packageName)
+            return NotificationManagerCompat
+                .getEnabledListenerPackages(context)
+                .contains(context.packageName)
         }
     }
 }

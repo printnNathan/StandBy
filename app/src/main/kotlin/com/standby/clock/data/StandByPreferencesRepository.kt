@@ -194,6 +194,25 @@ class StandByPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun removePhotoFraming(uri: String) {
+        context.standByDataStore.edit { prefs ->
+            val map = parsePhotoFramingMap(prefs[Keys.PHOTO_FRAMING]).toMutableMap()
+            if (map.remove(uri) != null) {
+                prefs[Keys.PHOTO_FRAMING] = serializePhotoFramingMap(map)
+            }
+        }
+    }
+
+    suspend fun prunePhotoFraming(validUris: Set<String>) {
+        context.standByDataStore.edit { prefs ->
+            val map = parsePhotoFramingMap(prefs[Keys.PHOTO_FRAMING])
+            val filtered = map.filterKeys { it in validUris }
+            if (filtered.size != map.size) {
+                prefs[Keys.PHOTO_FRAMING] = serializePhotoFramingMap(filtered)
+            }
+        }
+    }
+
     suspend fun clearPhotoFraming() {
         context.standByDataStore.edit { it.remove(Keys.PHOTO_FRAMING) }
     }

@@ -4,8 +4,10 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
@@ -22,11 +24,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.standby.clock.engine.StandByMediaAndAlertsHub
 import com.standby.clock.engine.StandBySessionTracker
 import com.standby.clock.ui.StandByViewModel
 import com.standby.clock.ui.standby.StandByExperienceScreen
@@ -44,6 +48,13 @@ class StandByActivity : ComponentActivity() {
     private val isDeviceSecureState = mutableStateOf(false)
     private var brightnessAnimator: ValueAnimator? = null
     private var exitingByAutoTrigger = false
+    private var lockStateReceiverRegistered = false
+
+    private val lockStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshLockState()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyInitialLandscapeOrientation(intent)
@@ -52,6 +63,7 @@ class StandByActivity : ComponentActivity() {
         configureSmoothWindowTransitions()
         wasAutoLaunched.value = intent?.getBooleanExtra(EXTRA_AUTO_LAUNCHED, false) == true
         refreshLockState()
+        registerKeyguardObserver()
         configureStandByWindow()
         enableEdgeToEdge()
 
@@ -191,6 +203,8 @@ class StandByActivity : ComponentActivity() {
 
     override fun onPause() {
         StandBySessionTracker.isStandByVisible = false
+        // SEC-08 fix: clear any displayed notification alert so it never leaks into a later session or Dream
+        StandByMediaAndAlertsHub.dismissCurrentAlert()
         super.onPause()
     }
 
@@ -202,9 +216,29 @@ class StandByActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        unregisterKeyguardObserver()
         brightnessAnimator?.cancel()
         brightnessAnimator = null
         super.onDestroy()
+    }
+
+    private fun registerKeyguardObserver() {
+        if (!lockStateReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            ContextCompat.registerReceiver(this, lockStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            lockStateReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterKeyguardObserver() {
+        if (lockStateReceiverRegistered) {
+            runCatching { unregisterReceiver(lockStateReceiver) }
+            lockStateReceiverRegistered = false
+        }
     }
 
     private fun refreshLockState() {
@@ -272,10 +306,10 @@ class StandByActivity : ComponentActivity() {
 
     private fun openMainActivityPhotoPicker() {
         StandBySessionTracker.onManuallyDismissed()
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(MainActivity.EXTRA_OPEN_PHOTO_PICKER, true)
-            putExtra(MainActivity.EXTRA_RETURN_TO_STANDBY, true)
+        // SEC-10 fix: route through non-exported PhotoPickerBridgeActivity instead of exported MainActivity
+        val intent = Intent(this, PhotoPickerBridgeActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(PhotoPickerBridgeActivity.EXTRA_RETURN_TO_STANDBY, true)
         }
         startActivity(intent)
         finishWithSmoothTransition()

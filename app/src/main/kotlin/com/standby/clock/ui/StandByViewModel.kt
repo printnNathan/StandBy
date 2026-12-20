@@ -2,9 +2,8 @@ package com.standby.clock.ui
 
 import android.app.Application
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.standby.clock.data.ClockStyle
@@ -20,6 +19,7 @@ import com.standby.clock.data.WeatherState
 import com.standby.clock.data.WidgetType
 import com.standby.clock.engine.LiveAlertItem
 import com.standby.clock.engine.NowPlayingState
+import com.standby.clock.engine.PhotoExifProcessor
 import com.standby.clock.engine.StandByMediaAndAlertsHub
 import com.standby.clock.engine.StandByMonitorService
 import com.standby.clock.engine.StandBySensorMonitor
@@ -42,8 +42,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
-import java.util.UUID
 
 data class InteractiveToolsState(
     val timerTotalSeconds: Int = 25 * 60,
@@ -199,20 +197,39 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
     init {
         ensureToolsTickerIfNeeded()
 
-        // Live Weather fetcher: refreshes when city changes and periodically every 20 minutes
+        // SEC-11 fix: only call Open-Meteo when Weather widget is actually enabled in a Smart Stack,
+        // matching PRIVACY_POLICY.md §2d. Wait for DataStore to load before issuing any network call.
         viewModelScope.launch {
             loadedPrefsFlow
-                .map { Triple(it.prefs.weatherCityName, it.prefs.weatherLat, it.prefs.weatherLon) }
+                .map { loaded ->
+                    val p = loaded.prefs
+                    WeatherFetchConfig(
+                        loaded = loaded.loaded,
+                        weatherEnabled = isWeatherWidgetActive(p),
+                        city = p.weatherCityName,
+                        lat = p.weatherLat,
+                        lon = p.weatherLon
+                    )
+                }
                 .distinctUntilChanged()
-                .collect { (city, lat, lon) ->
-                    refreshWeatherNow(city, lat, lon)
+                .collect { cfg ->
+                    if (!cfg.loaded) return@collect
+                    if (!cfg.weatherEnabled) {
+                        _weather.update { it.copy(cityName = cfg.city, isLoading = false) }
+                        return@collect
+                    }
+                    refreshWeatherNow(cfg.city, cfg.lat, cfg.lon)
                 }
         }
         viewModelScope.launch {
             while (true) {
                 delay(20 * 60 * 1_000L)
-                val p = loadedPrefsFlow.value.prefs
-                refreshWeatherNow(p.weatherCityName, p.weatherLat, p.weatherLon)
+                val loaded = loadedPrefsFlow.value
+                val p = loaded.prefs
+                val uiVisible = StandBySessionTracker.isStandByVisible || StandBySessionTracker.isMainAppForeground
+                if (loaded.loaded && isWeatherWidgetActive(p) && uiVisible) {
+                    refreshWeatherNow(p.weatherCityName, p.weatherLat, p.weatherLon)
+                }
             }
         }
     }
@@ -382,31 +399,50 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         repository.setAmbientWallpaperIndex(index)
     }
 
-    fun savePickedPhotos(uris: List<Uri>, onCompleted: (() -> Unit)? = null) = viewModelScope.launch {
-        val savedPaths = withContext(Dispatchers.IO) {
-            val app = getApplication<Application>()
-            val resolver = app.contentResolver
-            val photosDir = File(app.filesDir, "standby_photos").apply { mkdirs() }
+    fun savePickedPhotos(uris: List<Uri>, onCompleted: (() -> Unit)? = null) = viewModelScope.launch(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val resolver = app.contentResolver
+        val photosDir = File(app.filesDir, "standby_photos").apply { mkdirs() }
 
-            uris.mapNotNull { uri ->
-                copyAndOptimizePhoto(resolver, uri, photosDir) ?: run {
-                    runCatching {
-                        resolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    }
-                    uri.toString()
+        val savedPaths = uris.mapNotNull { uri ->
+            PhotoExifProcessor.copyAndOptimizePhoto(resolver, uri, photosDir) ?: run {
+                runCatching {
+                    resolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
                 }
+                uri.toString()
             }
         }
 
         if (savedPaths.isNotEmpty()) {
             val existing = repository.preferencesFlow.first().photoUris
-            val merged = (existing + savedPaths).distinct().takeLast(30)
+            val combined = (existing + savedPaths).distinct()
+            val merged = combined.takeLast(MAX_SAVED_PHOTOS)
+            val discarded = combined.dropLast(merged.size)
+            if (discarded.isNotEmpty()) {
+                // BUG-11 fix: clean up orphaned files & URI grants trimmed past the 30-photo cap
+                deleteLocalPhotoFilesAndGrants(discarded)
+                repository.prunePhotoFraming(merged.toSet())
+            }
             repository.setPhotoUris(merged)
         }
-        onCompleted?.invoke()
+        if (onCompleted != null) {
+            withContext(Dispatchers.Main) { onCompleted() }
+        }
+    }
+
+    /**
+     * BUG-11 fix: allows removing a single photo, deleting its private copy (if any),
+     * releasing its persisted URI grant, and clearing its PhotoFraming entry.
+     */
+    fun removePhoto(uriString: String) = viewModelScope.launch(Dispatchers.IO) {
+        val existing = repository.preferencesFlow.first().photoUris
+        val updated = existing.filterNot { it == uriString }
+        deleteLocalPhotoFilesAndGrants(listOf(uriString))
+        repository.setPhotoUris(updated)
+        repository.removePhotoFraming(uriString)
     }
 
     fun setPhotoFraming(uri: String, framing: PhotoFraming) = viewModelScope.launch {
@@ -416,62 +452,61 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
     /**
      * SEC-02 fix: deletes private copies AND releases all persisted ContentResolver URI grants.
      */
-    fun clearPhotos() = viewModelScope.launch {
+    fun clearPhotos() = viewModelScope.launch(Dispatchers.IO) {
         val app = getApplication<Application>()
         val resolver = app.contentResolver
         val existingUris = repository.preferencesFlow.first().photoUris
 
-        withContext(Dispatchers.IO) {
-            val photosDir = File(app.filesDir, "standby_photos")
-            photosDir.listFiles()?.forEach { runCatching { it.delete() } }
+        val photosDir = File(app.filesDir, "standby_photos")
+        photosDir.listFiles()?.forEach { runCatching { it.delete() } }
 
-            // Release any persisted URI permissions granted to this app
-            val toRelease = buildSet {
-                existingUris.forEach { raw ->
-                    runCatching { Uri.parse(raw) }.getOrNull()?.let { add(it) }
-                }
-                runCatching { resolver.persistedUriPermissions }.getOrNull()?.forEach { perm ->
-                    add(perm.uri)
-                }
+        // Release any persisted URI permissions granted to this app
+        val toRelease = buildSet {
+            existingUris.forEach { raw ->
+                runCatching { raw.toUri() }.getOrNull()?.let { add(it) }
             }
-            toRelease.forEach { uri ->
-                runCatching {
-                    resolver.releasePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }
+            runCatching { resolver.persistedUriPermissions }.getOrNull()?.forEach { perm ->
+                add(perm.uri)
+            }
+        }
+        toRelease.forEach { uri ->
+            runCatching {
+                resolver.releasePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
             }
         }
         repository.setPhotoUris(emptyList())
         repository.clearPhotoFraming()
     }
 
-    private fun copyAndOptimizePhoto(
-        resolver: android.content.ContentResolver,
-        uri: Uri,
-        targetDir: File
-    ): String? = runCatching {
-        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
-        val maxDim = 1920
-        var sampleSize = 1
-        while (boundsOpts.outWidth / sampleSize > maxDim * 2 || boundsOpts.outHeight / sampleSize > maxDim * 2) {
-            sampleSize *= 2
+    private suspend fun deleteLocalPhotoFilesAndGrants(uriStrings: List<String>) = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val resolver = app.contentResolver
+        val photosDir = File(app.filesDir, "standby_photos").canonicalFile
+        uriStrings.forEach { raw ->
+            val parsed = runCatching { raw.toUri() }.getOrNull() ?: return@forEach
+            if (parsed.scheme == "file") {
+                val path = parsed.path
+                if (!path.isNullOrBlank()) {
+                    runCatching {
+                        val file = File(path).canonicalFile
+                        if (file.parentFile == photosDir && file.exists()) {
+                            file.delete()
+                        }
+                    }
+                }
+            } else {
+                runCatching {
+                    resolver.releasePersistableUriPermission(
+                        parsed,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
         }
-
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val bitmap = resolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decodeOpts)
-        } ?: return null
-
-        val outFile = File(targetDir, "photo_${UUID.randomUUID()}.jpg")
-        FileOutputStream(outFile).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
-        }
-        bitmap.recycle()
-        Uri.fromFile(outFile).toString()
-    }.getOrNull()
+    }
 
     // --- Interactive Focus Timer & Stopwatch controls (backed by monotonic StandByToolsStore) ---
 
@@ -511,6 +546,21 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         val prefs: StandByPreferences,
         val loaded: Boolean
     )
+
+    private data class WeatherFetchConfig(
+        val loaded: Boolean,
+        val weatherEnabled: Boolean,
+        val city: String,
+        val lat: Double,
+        val lon: Double
+    )
+
+    companion object {
+        const val MAX_SAVED_PHOTOS = 30
+
+        fun isWeatherWidgetActive(prefs: StandByPreferences): Boolean =
+            WidgetType.WEATHER in prefs.leftWidgetOrder || WidgetType.WEATHER in prefs.rightWidgetOrder
+    }
 
     private data class LiveHubBundle(
         val nowPlaying: NowPlayingState,

@@ -17,14 +17,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.standby.clock.data.StandByMode
 import com.standby.clock.engine.StandByNotificationListenerService
 import com.standby.clock.engine.StandBySessionTracker
 import com.standby.clock.ui.StandByViewModel
@@ -38,15 +34,10 @@ class MainActivity : ComponentActivity() {
     private val hasNotificationPermission = mutableStateOf(true)
     private val hasNotificationAccess = mutableStateOf(false)
 
-    private val photoPickerRequestNonce = mutableIntStateOf(0)
-    private val returnToStandByAfterPick = mutableStateOf(false)
-    private val isPickingPhotos = mutableStateOf(false)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         refreshPermissions()
-        handleIncomingIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -58,20 +49,10 @@ class MainActivity : ComponentActivity() {
             val overlayGranted = hasOverlayPermission.value
             val notificationsGranted = hasNotificationPermission.value
             val notificationAccessGranted = hasNotificationAccess.value
-            val pickerNonce = photoPickerRequestNonce.intValue
-            val pickingNow = isPickingPhotos.value
 
             val handlePickedUris: (List<Uri>) -> Unit = { uris ->
-                isPickingPhotos.value = false
-                val shouldReturn = returnToStandByAfterPick.value
-                returnToStandByAfterPick.value = false
                 if (uris.isNotEmpty()) {
-                    viewModel.savePickedPhotos(uris) {
-                        if (shouldReturn) {
-                            viewModel.setDefaultMode(StandByMode.PHOTOS)
-                            launchStandByMode(autoLaunched = false)
-                        }
-                    }
+                    viewModel.savePickedPhotos(uris)
                 }
             }
 
@@ -86,7 +67,6 @@ class MainActivity : ComponentActivity() {
             )
 
             val launchPhotoPicker: () -> Unit = {
-                isPickingPhotos.value = true
                 runCatching {
                     photoPickerLauncher.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -94,17 +74,7 @@ class MainActivity : ComponentActivity() {
                 }.onFailure {
                     runCatching {
                         fallbackDocumentPickerLauncher.launch(arrayOf("image/*"))
-                    }.onFailure {
-                        isPickingPhotos.value = false
-                        returnToStandByAfterPick.value = false
                     }
-                }
-            }
-
-            // Trigger photo picker cleanly when routed from StandByActivity (including after lockscreen unlock)
-            LaunchedEffect(pickerNonce) {
-                if (pickerNonce > 0) {
-                    launchPhotoPicker()
                 }
             }
 
@@ -171,20 +141,12 @@ class MainActivity : ComponentActivity() {
                     onSetOledProtection = viewModel::setOledBurnInProtection,
                     onSetDimNightMode = viewModel::setDimBrightnessInNightMode,
                     onSetPhotoFraming = viewModel::setPhotoFraming,
-                    onPickPhotos = {
-                        returnToStandByAfterPick.value = false
-                        launchPhotoPicker()
-                    },
+                    onPickPhotos = launchPhotoPicker,
+                    onRemovePhoto = viewModel::removePhoto,
                     onClearPhotos = viewModel::clearPhotos
                 )
             }
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIncomingIntent(intent)
     }
 
     override fun onResume() {
@@ -199,15 +161,6 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         StandBySessionTracker.isMainAppForeground = false
         super.onPause()
-    }
-
-    private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_OPEN_PHOTO_PICKER, false) == true) {
-            returnToStandByAfterPick.value = intent.getBooleanExtra(EXTRA_RETURN_TO_STANDBY, false)
-            intent.removeExtra(EXTRA_OPEN_PHOTO_PICKER)
-            intent.removeExtra(EXTRA_RETURN_TO_STANDBY)
-            photoPickerRequestNonce.intValue += 1
-        }
     }
 
     private fun refreshPermissions() {
@@ -259,10 +212,5 @@ class MainActivity : ComponentActivity() {
         }.onFailure {
             runCatching { startActivity(fallbackIntent) }
         }
-    }
-
-    companion object {
-        const val EXTRA_OPEN_PHOTO_PICKER = "extra_open_photo_picker"
-        const val EXTRA_RETURN_TO_STANDBY = "extra_return_to_standby"
     }
 }

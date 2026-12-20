@@ -135,6 +135,7 @@ fun SetupDashboardScreen(
     onSetDimNightMode: (Boolean) -> Unit,
     onSetPhotoFraming: (String, PhotoFraming) -> Unit,
     onPickPhotos: () -> Unit,
+    onRemovePhoto: (String) -> Unit,
     onClearPhotos: () -> Unit
 ) {
     val prefs = uiState.preferences
@@ -1068,6 +1069,30 @@ fun SetupDashboardScreen(
                                     .background(Color.Black.copy(alpha = 0.55f))
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                             )
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.62f))
+                                    .clickable { onRemovePhoto(activePreviewUri) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Remover esta foto",
+                                    tint = Color(0xFFFF6961),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Remover",
+                                    color = Color(0xFFFF6961),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
 
                         Row(
@@ -1450,6 +1475,7 @@ private fun SetupDashboardPreview() {
             onSetDimNightMode = {},
             onSetPhotoFraming = { _, _ -> },
             onPickPhotos = {},
+            onRemovePhoto = {},
             onClearPhotos = {}
         )
     }
