@@ -1,5 +1,6 @@
 package com.standby.clock.ui.standby
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -7,41 +8,60 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.standby.clock.data.PhotoFraming
 import com.standby.clock.data.StandByPalettes
 import com.standby.clock.data.StandByPreferences
 import kotlinx.coroutines.delay
@@ -92,6 +112,8 @@ fun PhotosModeScreen(
     isNightMode: Boolean,
     now: LocalDateTime,
     onSelectAmbientWallpaper: (Int) -> Unit,
+    onSetPhotoFraming: (String, PhotoFraming) -> Unit,
+    onFramingModeChanged: (Boolean) -> Unit,
     onPickPhotos: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
@@ -103,9 +125,30 @@ fun PhotosModeScreen(
         mutableIntStateOf(preferences.ambientWallpaperIndex.mod(BuiltInAmbientArts.size))
     }
 
-    // Auto-advance slideshow every 12 seconds when multiple photos are loaded
-    LaunchedEffect(preferences.photoUris) {
-        if (preferences.photoUris.size > 1) {
+    var isFramingMode by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isFramingMode) {
+        onFramingModeChanged(isFramingMode)
+    }
+
+    // Exit framing mode cleanly if photos are cleared
+    LaunchedEffect(hasCustomPhotos) {
+        if (!hasCustomPhotos && isFramingMode) {
+            isFramingMode = false
+        }
+    }
+
+    val safeIndex = if (hasCustomPhotos) currentPhotoIndex.coerceIn(0, preferences.photoUris.lastIndex) else 0
+    val currentUri = if (hasCustomPhotos) preferences.photoUris[safeIndex] else null
+    val savedFraming = currentUri?.let { preferences.photoFraming[it] } ?: PhotoFraming()
+
+    var draftBiasX by remember(currentUri, savedFraming) { mutableFloatStateOf(savedFraming.biasX) }
+    var draftBiasY by remember(currentUri, savedFraming) { mutableFloatStateOf(savedFraming.biasY) }
+    var draftZoom by remember(currentUri, savedFraming) { mutableFloatStateOf(savedFraming.zoom) }
+
+    // Auto-advance slideshow every 12 seconds (paused while user is adjusting photo framing!)
+    LaunchedEffect(preferences.photoUris, isFramingMode) {
+        if (preferences.photoUris.size > 1 && !isFramingMode) {
             while (true) {
                 delay(12_000L)
                 currentPhotoIndex = (currentPhotoIndex + 1) % preferences.photoUris.size
@@ -113,11 +156,11 @@ fun PhotosModeScreen(
         }
     }
 
-    // Subtle Ken Burns breathing zoom
+    // Subtle Ken Burns breathing zoom (paused during manual framing)
     val infinite = rememberInfiniteTransition(label = "ken_burns")
-    val scale by infinite.animateFloat(
+    val kenBurnsScale by infinite.animateFloat(
         initialValue = 1.0f,
-        targetValue = 1.07f,
+        targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
             animation = tween(14_000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -126,28 +169,63 @@ fun PhotosModeScreen(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (hasCustomPhotos) {
-            val safeIndex = currentPhotoIndex.coerceIn(0, preferences.photoUris.lastIndex)
+        if (hasCustomPhotos && currentUri != null) {
+            val activeBiasX = if (isFramingMode) draftBiasX else savedFraming.biasX
+            val activeBiasY = if (isFramingMode) draftBiasY else savedFraming.biasY
+            val activeZoom = if (isFramingMode) draftZoom else savedFraming.zoom
+            val effectiveScale = activeZoom * if (isFramingMode) 1f else kenBurnsScale
+
+            val gestureModifier = if (isFramingMode) {
+                Modifier.pointerInput(currentUri) {
+                    detectTransformGestures { _, pan, zoomChange, _ ->
+                        val nextZoom = (draftZoom * zoomChange).coerceIn(1f, 2.5f)
+                        draftZoom = nextZoom
+                        // Dragging right moves focus left (natural direct-manipulation feel)
+                        val sensitivityX = 2.4f / size.width.coerceAtLeast(1)
+                        val sensitivityY = 2.4f / size.height.coerceAtLeast(1)
+                        draftBiasX = (draftBiasX - pan.x * sensitivityX).coerceIn(-1f, 1f)
+                        draftBiasY = (draftBiasY - pan.y * sensitivityY).coerceIn(-1f, 1f)
+                    }
+                }
+            } else {
+                Modifier
+            }
+
             Crossfade(
-                targetState = preferences.photoUris[safeIndex],
-                animationSpec = tween(900),
-                label = "photo_crossfade"
+                targetState = currentUri,
+                animationSpec = tween(700),
+                label = "photo_crossfade",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(gestureModifier)
             ) { uriString ->
+                val f = if (isFramingMode) {
+                    PhotoFraming(activeBiasX, activeBiasY, activeZoom)
+                } else {
+                    preferences.photoFraming[uriString] ?: PhotoFraming()
+                }
                 AsyncImage(
                     model = uriString,
                     contentDescription = "Foto StandBy",
                     contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(
+                        horizontalBias = f.biasX,
+                        verticalBias = f.biasY
+                    ),
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
+                            scaleX = effectiveScale
+                            scaleY = effectiveScale
+                            // Extra subtle pan offset when zoomed in so even horizontal photos can shift smoothly
+                            translationX = -f.biasX * size.width * ((effectiveScale - 1f) * 0.35f)
+                            translationY = -f.biasY * size.height * ((effectiveScale - 1f) * 0.35f)
                             alpha = if (isNightMode) 0.35f else 1f
                         }
                 )
             }
+
             if (isNightMode) {
-                // Red monochrome veil in Night Mode
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -159,7 +237,7 @@ fun PhotosModeScreen(
             AmbientProceduralCanvas(
                 art = art,
                 isNightMode = isNightMode,
-                scale = scale
+                scale = kenBurnsScale
             )
         }
 
@@ -170,9 +248,9 @@ fun PhotosModeScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.45f),
+                            Color.Black.copy(alpha = 0.42f),
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.52f)
+                            Color.Black.copy(alpha = 0.56f)
                         )
                     )
                 )
@@ -203,78 +281,246 @@ fun PhotosModeScreen(
             )
         }
 
-        // Bottom caption / switcher pill
-        Row(
+        // Subtle Framing Guide Hint at Top-Left when Framing Mode is active
+        AnimatedVisibility(
+            visible = isFramingMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 28.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .align(Alignment.TopStart)
+                .padding(start = 24.dp, top = 26.dp)
         ) {
-            if (hasCustomPhotos) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.48f))
-                        .clickable {
-                            currentPhotoIndex = (currentPhotoIndex + 1) % preferences.photoUris.size
-                        }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = "Foto ${currentPhotoIndex + 1} / ${preferences.photoUris.size}  •  Próxima",
-                        color = if (isNightMode) palette.primary else Color.White.copy(alpha = 0.85f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            } else {
-                val art = BuiltInAmbientArts[currentArtIndex]
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .clickable {
-                            val next = (currentArtIndex + 1) % BuiltInAmbientArts.size
-                            currentArtIndex = next
-                            onSelectAmbientWallpaper(next)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = "${art.title}  •  Trocar arte",
-                        color = if (isNightMode) palette.primary else Color.White.copy(alpha = 0.88f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
+            Text(
+                text = "Arraste a foto para posicionar • Pinça para zoom (${String.format("%.1fx", draftZoom)})",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xCC141418))
+                    .border(1.dp, palette.primary.copy(alpha = 0.6f), CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            )
+        }
 
-            if (onPickPhotos != null) {
+        // Interactive Framing Toolbar when Framing Mode is active
+        AnimatedVisibility(
+            visible = isFramingMode && currentUri != null,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xEB151519))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FramingPresetPill("Topo", draftBiasY <= -0.7f, palette.primary) { draftBiasY = -1f }
+                FramingPresetPill("Centro", draftBiasX in -0.2f..0.2f && draftBiasY in -0.2f..0.2f, palette.primary) {
+                    draftBiasX = 0f
+                    draftBiasY = 0f
+                }
+                FramingPresetPill("Base", draftBiasY >= 0.7f, palette.primary) { draftBiasY = 1f }
+                FramingPresetPill("Esquerda", draftBiasX <= -0.7f, palette.primary) { draftBiasX = -1f }
+                FramingPresetPill("Direita", draftBiasX >= 0.7f, palette.primary) { draftBiasX = 1f }
+
+                // Zoom - / +
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { draftZoom = (draftZoom - 0.2f).coerceIn(1f, 2.5f) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Remove, contentDescription = "Menos zoom", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { draftZoom = (draftZoom + 0.2f).coerceIn(1f, 2.5f) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = "Mais zoom", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+
+                // Reset
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable {
+                            draftBiasX = 0f
+                            draftBiasY = 0f
+                            draftZoom = 1f
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Resetar", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+
+                // Save button
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.primary.copy(alpha = 0.24f))
-                        .clickable(onClick = onPickPhotos)
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .clip(CircleShape)
+                        .background(palette.primary)
+                        .clickable {
+                            if (currentUri != null) {
+                                onSetPhotoFraming(
+                                    currentUri,
+                                    PhotoFraming(draftBiasX, draftBiasY, draftZoom)
+                                )
+                            }
+                            isFramingMode = false
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
-                        contentDescription = "Adicionar fotos",
-                        tint = palette.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = if (hasCustomPhotos) "+ Fotos" else "Usar minhas fotos",
-                        color = palette.primary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Icon(Icons.Rounded.Check, contentDescription = "Salvar", tint = Color.Black, modifier = Modifier.size(16.dp))
+                    Text("Salvar", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
+
+        // Standard Bottom Controls (hidden while actively framing)
+        AnimatedVisibility(
+            visible = !isFramingMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 28.dp, bottom = 24.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (hasCustomPhotos) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.48f))
+                            .clickable {
+                                currentPhotoIndex = (currentPhotoIndex + 1) % preferences.photoUris.size
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "Foto ${safeIndex + 1} / ${preferences.photoUris.size}  •  Próxima",
+                            color = if (isNightMode) palette.primary else Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    // Frame / Reposition button!
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.52f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                            .clickable { isFramingMode = true }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CropFree,
+                            contentDescription = "Posicionar foto",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Posição",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    val art = BuiltInAmbientArts[currentArtIndex]
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .clickable {
+                                val next = (currentArtIndex + 1) % BuiltInAmbientArts.size
+                                currentArtIndex = next
+                                onSelectAmbientWallpaper(next)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "${art.title}  •  Trocar arte",
+                            color = if (isNightMode) palette.primary else Color.White.copy(alpha = 0.88f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                if (onPickPhotos != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(palette.primary.copy(alpha = 0.24f))
+                            .clickable(onClick = onPickPhotos)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = "Adicionar fotos",
+                            tint = palette.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (hasCustomPhotos) "+ Fotos" else "Usar minhas fotos",
+                            color = palette.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FramingPresetPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) accent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
+            .border(1.dp, if (selected) accent else Color.Transparent, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) accent else Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 

@@ -95,6 +95,7 @@ class StandByDreamService : DreamService(), LifecycleOwner, SavedStateRegistryOw
                         onSetShowSeconds = viewModel::setShowSeconds,
                         onSetOledProtection = viewModel::setOledBurnInProtection,
                         onSelectAmbientWallpaper = viewModel::setAmbientWallpaperIndex,
+                        onSetPhotoFraming = viewModel::setPhotoFraming,
                         onToggleTimer = viewModel::toggleTimer,
                         onResetTimer = viewModel::resetTimer,
                         onAdjustTimerMinutes = viewModel::adjustTimerMinutes,

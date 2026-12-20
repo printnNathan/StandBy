@@ -117,6 +117,12 @@ object StandByPalettes {
     fun byId(id: String): AccentPalette = all.firstOrNull { it.id == id } ?: all.first()
 }
 
+data class PhotoFraming(
+    val biasX: Float = 0f,
+    val biasY: Float = 0f,
+    val zoom: Float = 1f
+)
+
 data class StandByPreferences(
     val defaultMode: StandByMode = StandByMode.WIDGETS,
     val clockStyle: ClockStyle = ClockStyle.FLOAT_BUBBLE,
@@ -128,7 +134,6 @@ data class StandByPreferences(
     val redTintInNightMode: Boolean = false,
     val oledBurnInProtection: Boolean = true,
     val dimBrightnessInNightMode: Boolean = true,
-    val autoLaunchOnLandscapeCharge: Boolean = true,
     val backgroundAutoTriggerEnabled: Boolean = true,
     val onlyWhenLocked: Boolean = true,
     val autoExitOnUnplugOrPortrait: Boolean = true,
@@ -139,6 +144,7 @@ data class StandByPreferences(
     val weatherLat: Double = -23.5505,
     val weatherLon: Double = -46.6333,
     val photoUris: List<String> = emptyList(),
+    val photoFraming: Map<String, PhotoFraming> = emptyMap(),
     val ambientWallpaperIndex: Int = 0,
     val leftWidgetOrder: List<WidgetType> = listOf(
         WidgetType.ANALOG_CLOCK,

@@ -43,6 +43,7 @@ class StandByPreferencesRepository(private val context: Context) {
         val LEFT_WIDGETS = stringPreferencesKey("left_widgets")
         val RIGHT_WIDGETS = stringPreferencesKey("right_widgets")
         val PHOTO_URIS = stringPreferencesKey("photo_uris_joined")
+        val PHOTO_FRAMING = stringPreferencesKey("photo_framing_map")
         val AMBIENT_WALLPAPER_INDEX = intPreferencesKey("ambient_wallpaper_index")
     }
 
@@ -65,7 +66,6 @@ class StandByPreferencesRepository(private val context: Context) {
             redTintInNightMode = prefs[Keys.RED_TINT_NIGHT_MODE] ?: defaults.redTintInNightMode,
             oledBurnInProtection = prefs[Keys.OLED_PROTECTION] ?: defaults.oledBurnInProtection,
             dimBrightnessInNightMode = prefs[Keys.DIM_IN_NIGHT_MODE] ?: defaults.dimBrightnessInNightMode,
-            autoLaunchOnLandscapeCharge = prefs[Keys.AUTO_LAUNCH_IN_APP] ?: defaults.autoLaunchOnLandscapeCharge,
             backgroundAutoTriggerEnabled = prefs[Keys.BG_AUTO_TRIGGER] ?: defaults.backgroundAutoTriggerEnabled,
             onlyWhenLocked = prefs[Keys.ONLY_WHEN_LOCKED] ?: defaults.onlyWhenLocked,
             autoExitOnUnplugOrPortrait = prefs[Keys.AUTO_EXIT_UNPLUG] ?: defaults.autoExitOnUnplugOrPortrait,
@@ -81,6 +81,7 @@ class StandByPreferencesRepository(private val context: Context) {
                 ?.split("\n")
                 ?.filter { it.isNotBlank() }
                 ?: emptyList(),
+            photoFraming = parsePhotoFramingMap(prefs[Keys.PHOTO_FRAMING]),
             ambientWallpaperIndex = prefs[Keys.AMBIENT_WALLPAPER_INDEX] ?: 0
         )
     }
@@ -175,9 +176,52 @@ class StandByPreferencesRepository(private val context: Context) {
         context.standByDataStore.edit { it[Keys.PHOTO_URIS] = uris.joinToString("\n") }
     }
 
+    suspend fun setPhotoFraming(uri: String, framing: PhotoFraming) {
+        context.standByDataStore.edit { prefs ->
+            val map = parsePhotoFramingMap(prefs[Keys.PHOTO_FRAMING]).toMutableMap()
+            map[uri] = PhotoFraming(
+                biasX = framing.biasX.coerceIn(-1f, 1f),
+                biasY = framing.biasY.coerceIn(-1f, 1f),
+                zoom = framing.zoom.coerceIn(1f, 2.5f)
+            )
+            prefs[Keys.PHOTO_FRAMING] = serializePhotoFramingMap(map)
+        }
+    }
+
+    suspend fun clearPhotoFraming() {
+        context.standByDataStore.edit { it.remove(Keys.PHOTO_FRAMING) }
+    }
+
     suspend fun setAmbientWallpaperIndex(index: Int) {
         context.standByDataStore.edit { it[Keys.AMBIENT_WALLPAPER_INDEX] = index }
     }
+
+    private fun parsePhotoFramingMap(raw: String?): Map<String, PhotoFraming> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val result = mutableMapOf<String, PhotoFraming>()
+        raw.split("\n").forEach { line ->
+            val parts = line.split("|")
+            if (parts.size == 4) {
+                val uri = parts[0]
+                val bx = parts[1].toFloatOrNull() ?: 0f
+                val by = parts[2].toFloatOrNull() ?: 0f
+                val z = parts[3].toFloatOrNull() ?: 1f
+                if (uri.isNotBlank()) {
+                    result[uri] = PhotoFraming(
+                        biasX = bx.coerceIn(-1f, 1f),
+                        biasY = by.coerceIn(-1f, 1f),
+                        zoom = z.coerceIn(1f, 2.5f)
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    private fun serializePhotoFramingMap(map: Map<String, PhotoFraming>): String =
+        map.entries.joinToString("\n") { (uri, f) ->
+            "$uri|${f.biasX}|${f.biasY}|${f.zoom}"
+        }
 
     private fun parseWidgetList(raw: String?, fallback: List<WidgetType>): List<WidgetType> {
         if (raw.isNullOrBlank()) return fallback

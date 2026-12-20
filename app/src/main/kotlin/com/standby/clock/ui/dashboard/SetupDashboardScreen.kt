@@ -61,18 +61,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.standby.clock.data.ClockStyle
 import com.standby.clock.data.NightModeOption
+import com.standby.clock.data.PhotoFraming
 import com.standby.clock.data.StandByMode
 import com.standby.clock.data.StandByPalettes
 import com.standby.clock.data.WeatherCityPreset
@@ -124,15 +131,15 @@ fun SetupDashboardScreen(
     onSetShowSeconds: (Boolean) -> Unit,
     onSetOledProtection: (Boolean) -> Unit,
     onSetDimNightMode: (Boolean) -> Unit,
-    onSetAutoLaunchInApp: (Boolean) -> Unit,
+    onSetPhotoFraming: (String, PhotoFraming) -> Unit,
     onPickPhotos: () -> Unit,
     onClearPhotos: () -> Unit
 ) {
     val prefs = uiState.preferences
-    val sensors = uiState.sensors
     val effectivePalette = if (uiState.isNightModeActive) StandByPalettes.NightRed else prefs.accentPalette
     val accent = effectivePalette.primary
     val now by rememberCurrentDateTime(refreshMs = 1_000L)
+    val haptic = LocalHapticFeedback.current
     val autoReady = hasOverlayPermission && prefs.backgroundAutoTriggerEnabled && uiState.isMonitorRunning
 
     LazyColumn(
@@ -148,10 +155,10 @@ fun SetupDashboardScreen(
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "StandBy",
                         color = TextPrimary,
@@ -162,30 +169,52 @@ fun SetupDashboardScreen(
                     Text(
                         text = "Modo Em Espera automático para Android",
                         color = TextSecondary,
-                        fontSize = 14.sp
+                        fontSize = 13.sp,
+                        maxLines = 1
                     )
                 }
 
-                Box(
+                // Real interactive status toggle button (never wraps or stalls!)
+                val statusColor = when {
+                    autoReady -> AppleGreen
+                    !hasOverlayPermission -> Color(0xFFFF9F0A)
+                    else -> TextSecondary
+                }
+                val statusLabel = when {
+                    autoReady -> "Auto ON"
+                    !hasOverlayPermission -> "Ativar"
+                    else -> "Auto OFF"
+                }
+                Row(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(
-                            if (autoReady) AppleGreen.copy(alpha = 0.18f)
-                            else Color(0xFFFF9F0A).copy(alpha = 0.16f)
-                        )
-                        .border(
-                            1.dp,
-                            if (autoReady) AppleGreen.copy(alpha = 0.65f)
-                            else Color(0xFFFF9F0A).copy(alpha = 0.65f),
-                            CircleShape
-                        )
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .background(statusColor.copy(alpha = 0.16f))
+                        .border(1.dp, statusColor.copy(alpha = 0.65f), CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (!hasOverlayPermission) {
+                                onRequestOverlayPermission()
+                            } else {
+                                onSetBackgroundAutoTrigger(!prefs.backgroundAutoTriggerEnabled)
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                    )
                     Text(
-                        text = if (autoReady) "Automático ON" else "Configurar",
-                        color = if (autoReady) AppleGreen else Color(0xFFFF9F0A),
+                        text = statusLabel,
+                        color = statusColor,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -438,42 +467,6 @@ fun SetupDashboardScreen(
                     done = false,
                     accent = accent,
                     onClick = onOpenDreamSettings
-                )
-            }
-        }
-
-        // Live Hardware Sensor Telemetry (Reverse Engineering Monitor)
-        item {
-            SectionTitle("Sensores em Tempo Real")
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                SensorStatusChip(
-                    icon = Icons.Rounded.Bolt,
-                    title = "Energia",
-                    value = if (sensors.isCharging) sensors.chargeType.displayName else "Desconectado",
-                    active = sensors.isCharging,
-                    accent = AppleGreen,
-                    modifier = Modifier.weight(1f)
-                )
-                SensorStatusChip(
-                    icon = Icons.Rounded.ScreenRotation,
-                    title = "Posição",
-                    value = if (sensors.isStandByPosition) "Suporte ${sensors.tiltAngleDegrees}°"
-                    else if (sensors.isLandscape) "Horizontal ${sensors.tiltAngleDegrees}°"
-                    else "Vertical ${sensors.tiltAngleDegrees}°",
-                    active = sensors.isLandscape && (!prefs.requireProppedUpAngle || sensors.isProppedUp),
-                    accent = accent,
-                    modifier = Modifier.weight(1f)
-                )
-                SensorStatusChip(
-                    icon = Icons.Rounded.LightMode,
-                    title = "Ambiente",
-                    value = if (sensors.hasLightSensor) "${sensors.ambientLux.roundToInt()} lux" else "N/D",
-                    active = uiState.isNightModeActive,
-                    accent = StandByPalettes.NightRed.primary,
-                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -934,86 +927,186 @@ fun SetupDashboardScreen(
             }
         }
 
-        // Photos Gallery
+        // Photos Gallery + Quick Framing Position Picker
         item {
-            SectionTitle("Modo Fotos")
-            Row(
+            var previewIndex by remember(prefs.photoUris) { mutableStateOf(0) }
+            val safePreviewIdx = if (prefs.photoUris.isNotEmpty()) previewIndex.coerceIn(0, prefs.photoUris.lastIndex) else 0
+            val activePreviewUri = prefs.photoUris.getOrNull(safePreviewIdx)
+            val activeFraming = activePreviewUri?.let { prefs.photoFraming[it] } ?: PhotoFraming()
+
+            SectionTitle("Modo Fotos e Enquadramento")
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
                     .background(SurfaceCard)
                     .border(1.dp, HairlineBorder, RoundedCornerShape(24.dp))
-                    .clickable(onClick = onPickPhotos)
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .clickable(onClick = onPickPhotos)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(accent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (prefs.photoUris.isEmpty()) "Selecionar Fotos da Galeria"
+                            else "${prefs.photoUris.size} foto(s) no StandBy",
+                            color = TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (prefs.photoUris.isEmpty()) "Usa o seletor nativo do Android (sem permissões invasivas)."
+                            else "Ajuste o foco abaixo ou arraste livremente no StandBy.",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (prefs.photoUris.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.18f))
+                                    .clickable(onClick = onPickPhotos)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = "+ Fotos",
+                                    color = accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.08f))
+                                    .clickable(onClick = onClearPhotos),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Limpar fotos",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextSecondary)
+                    }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (prefs.photoUris.isEmpty()) "Selecionar Fotos da Galeria"
-                        else "${prefs.photoUris.size} foto(s) no StandBy",
-                        color = TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (prefs.photoUris.isEmpty()) "Usa o seletor nativo do Android (sem permissões invasivas)."
-                        else "Toque para adicionar mais fotos à galeria do StandBy.",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                if (prefs.photoUris.isNotEmpty()) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+
+                // Live 16:9 framing preview & quick position controls when photos exist
+                if (activePreviewUri != null) {
+                    HorizontalDivider(color = HairlineBorder, modifier = Modifier.padding(horizontal = 16.dp))
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(accent.copy(alpha = 0.18f))
-                                .clickable(onClick = onPickPhotos)
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color.Black)
+                                .border(1.dp, HairlineBorder, RoundedCornerShape(18.dp))
+                                .clickable {
+                                    if (prefs.photoUris.size > 1) {
+                                        previewIndex = (safePreviewIdx + 1) % prefs.photoUris.size
+                                    }
+                                }
                         ) {
+                            AsyncImage(
+                                model = activePreviewUri,
+                                contentDescription = "Prévia do enquadramento",
+                                contentScale = ContentScale.Crop,
+                                alignment = BiasAlignment(activeFraming.biasX, activeFraming.biasY),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = activeFraming.zoom
+                                        scaleY = activeFraming.zoom
+                                        translationX = -activeFraming.biasX * size.width * ((activeFraming.zoom - 1f) * 0.35f)
+                                        translationY = -activeFraming.biasY * size.height * ((activeFraming.zoom - 1f) * 0.35f)
+                                    }
+                            )
                             Text(
-                                text = "+ Fotos",
-                                color = accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                text = "Foto ${safePreviewIdx + 1}/${prefs.photoUris.size}" +
+                                    if (prefs.photoUris.size > 1) " • Toque p/ alternar" else "",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
-                        Box(
+
+                        Row(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .clickable(onClick = onClearPhotos),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Limpar fotos",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
+                            val presets = listOf(
+                                Triple("Topo", activeFraming.biasX, -1f),
+                                Triple("Centro", 0f, 0f),
+                                Triple("Base", activeFraming.biasX, 1f),
+                                Triple("Esquerda", -1f, activeFraming.biasY),
+                                Triple("Direita", 1f, activeFraming.biasY)
                             )
+                            presets.forEach { (label, bx, by) ->
+                                val selected = kotlin.math.abs(activeFraming.biasX - bx) < 0.15f &&
+                                    kotlin.math.abs(activeFraming.biasY - by) < 0.15f
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+                                        .border(1.dp, if (selected) accent else HairlineBorder, CircleShape)
+                                        .clickable {
+                                            onSetPhotoFraming(
+                                                activePreviewUri,
+                                                activeFraming.copy(biasX = bx, biasY = by)
+                                            )
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) accent else TextSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                         }
                     }
-                } else {
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextSecondary)
                 }
             }
         }
@@ -1130,16 +1223,6 @@ fun SetupDashboardScreen(
                     checked = prefs.oledBurnInProtection,
                     accent = accent,
                     onCheckedChange = onSetOledProtection
-                )
-
-                HorizontalDivider(color = HairlineBorder, modifier = Modifier.padding(horizontal = 16.dp))
-
-                ToggleSettingRow(
-                    title = "Auto-abrir dentro do app ao girar",
-                    subtitle = "Abre em tela cheia se virar o aparelho carregando nesta tela",
-                    checked = prefs.autoLaunchOnLandscapeCharge,
-                    accent = accent,
-                    onCheckedChange = onSetAutoLaunchInApp
                 )
 
                 HorizontalDivider(color = HairlineBorder, modifier = Modifier.padding(horizontal = 16.dp))
@@ -1352,7 +1435,7 @@ private fun SetupDashboardPreview() {
             onSetShowSeconds = {},
             onSetOledProtection = {},
             onSetDimNightMode = {},
-            onSetAutoLaunchInApp = {},
+            onSetPhotoFraming = { _, _ -> },
             onPickPhotos = {},
             onClearPhotos = {}
         )

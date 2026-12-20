@@ -122,31 +122,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Auto-launch full-screen StandBy when charging + horizontal inside the app
-            // (paused while user is actively picking photos!)
-            var wasTriggered by remember { mutableStateOf(false) }
-            LaunchedEffect(
-                pickingNow,
-                state.preferences.autoLaunchOnLandscapeCharge,
-                state.preferences.requireProppedUpAngle,
-                state.sensors.isCharging,
-                state.sensors.isLandscape,
-                state.sensors.isProppedUp
-            ) {
-                if (pickingNow) return@LaunchedEffect
-                val positionOk = state.sensors.isLandscape &&
-                    (!state.preferences.requireProppedUpAngle || state.sensors.isProppedUp)
-                val trigger = state.preferences.autoLaunchOnLandscapeCharge &&
-                    state.sensors.isCharging &&
-                    positionOk
-                if (trigger && !wasTriggered) {
-                    wasTriggered = true
-                    launchStandByMode(autoLaunched = true)
-                } else if (!trigger) {
-                    wasTriggered = false
-                }
-            }
-
             StandByTheme(darkTheme = true) {
                 SetupDashboardScreen(
                     uiState = state,
@@ -192,7 +167,7 @@ class MainActivity : ComponentActivity() {
                     onSetShowSeconds = viewModel::setShowSeconds,
                     onSetOledProtection = viewModel::setOledBurnInProtection,
                     onSetDimNightMode = viewModel::setDimBrightnessInNightMode,
-                    onSetAutoLaunchInApp = viewModel::setAutoLaunchOnLandscapeCharge,
+                    onSetPhotoFraming = viewModel::setPhotoFraming,
                     onPickPhotos = {
                         returnToStandByAfterPick.value = false
                         launchPhotoPicker()

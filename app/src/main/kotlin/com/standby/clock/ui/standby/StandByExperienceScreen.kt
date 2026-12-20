@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.standby.clock.data.ClockStyle
 import com.standby.clock.data.NightModeOption
+import com.standby.clock.data.PhotoFraming
 import com.standby.clock.data.StandByMode
 import com.standby.clock.data.StandByPalettes
 import com.standby.clock.ui.StandByUiState
@@ -89,6 +90,7 @@ fun StandByExperienceScreen(
     onSetShowSeconds: (Boolean) -> Unit,
     onSetOledProtection: (Boolean) -> Unit,
     onSelectAmbientWallpaper: (Int) -> Unit,
+    onSetPhotoFraming: (String, PhotoFraming) -> Unit = { _, _ -> },
     onToggleTimer: () -> Unit,
     onResetTimer: () -> Unit,
     onAdjustTimerMinutes: (Int) -> Unit,
@@ -115,6 +117,7 @@ fun StandByExperienceScreen(
 
     var showHud by remember { mutableStateOf(false) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
+    var isFramingPhoto by remember { mutableStateOf(false) }
 
     // Persist chosen mode as the user swipes horizontally between Widgets / Photos / Clocks
     LaunchedEffect(horizontalPagerState.settledPage) {
@@ -166,6 +169,7 @@ fun StandByExperienceScreen(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {
+                    if (isFramingPhoto) return@combinedClickable
                     if (showCustomizeSheet) {
                         showCustomizeSheet = false
                     } else {
@@ -173,6 +177,7 @@ fun StandByExperienceScreen(
                     }
                 },
                 onLongClick = {
+                    if (isFramingPhoto) return@combinedClickable
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     showCustomizeSheet = true
                     showHud = false
@@ -205,6 +210,7 @@ fun StandByExperienceScreen(
             // Main 3-mode Horizontal Pager with OLED micro-drift and silky enter/exit choreography
             HorizontalPager(
                 state = horizontalPagerState,
+                userScrollEnabled = !isFramingPhoto,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -238,6 +244,8 @@ fun StandByExperienceScreen(
                         isNightMode = isNightMode,
                         now = now,
                         onSelectAmbientWallpaper = onSelectAmbientWallpaper,
+                        onSetPhotoFraming = onSetPhotoFraming,
+                        onFramingModeChanged = { isFramingPhoto = it },
                         onPickPhotos = onPickPhotos
                     )
                     StandByMode.CLOCKS -> ClocksModeScreen(

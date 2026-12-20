@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.standby.clock.data.ClockStyle
 import com.standby.clock.data.DeviceSensorState
 import com.standby.clock.data.NightModeOption
+import com.standby.clock.data.PhotoFraming
 import com.standby.clock.data.StandByMode
 import com.standby.clock.data.StandByPreferences
 import com.standby.clock.data.StandByPreferencesRepository
@@ -382,12 +383,17 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         onCompleted?.invoke()
     }
 
+    fun setPhotoFraming(uri: String, framing: PhotoFraming) = viewModelScope.launch {
+        repository.setPhotoFraming(uri, framing)
+    }
+
     fun clearPhotos() = viewModelScope.launch {
         withContext(Dispatchers.IO) {
             val photosDir = File(getApplication<Application>().filesDir, "standby_photos")
             photosDir.listFiles()?.forEach { runCatching { it.delete() } }
         }
         repository.setPhotoUris(emptyList())
+        repository.clearPhotoFraming()
     }
 
     private fun copyAndOptimizePhoto(
