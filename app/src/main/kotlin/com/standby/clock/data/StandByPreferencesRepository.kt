@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -34,33 +35,48 @@ class StandByPreferencesRepository(private val context: Context) {
         val ONLY_WHEN_LOCKED = booleanPreferencesKey("only_when_locked")
         val AUTO_EXIT_UNPLUG = booleanPreferencesKey("auto_exit_unplug")
         val REQUIRE_PROPPED_UP = booleanPreferencesKey("require_propped_up")
+        val LIVE_ALERTS_ENABLED = booleanPreferencesKey("live_alerts_enabled")
+        val HIDE_ALERT_CONTENT_LOCKED = booleanPreferencesKey("hide_alert_content_locked")
+        val WEATHER_CITY = stringPreferencesKey("weather_city")
+        val WEATHER_LAT = doublePreferencesKey("weather_lat")
+        val WEATHER_LON = doublePreferencesKey("weather_lon")
+        val LEFT_WIDGETS = stringPreferencesKey("left_widgets")
+        val RIGHT_WIDGETS = stringPreferencesKey("right_widgets")
         val PHOTO_URIS = stringPreferencesKey("photo_uris_joined")
         val AMBIENT_WALLPAPER_INDEX = intPreferencesKey("ambient_wallpaper_index")
     }
 
     val preferencesFlow: Flow<StandByPreferences> = context.standByDataStore.data.map { prefs ->
+        val defaults = StandByPreferences()
         StandByPreferences(
             defaultMode = prefs[Keys.DEFAULT_MODE]
                 ?.let { runCatching { StandByMode.valueOf(it) }.getOrNull() }
-                ?: StandByMode.WIDGETS,
+                ?: defaults.defaultMode,
             clockStyle = prefs[Keys.CLOCK_STYLE]
                 ?.let { runCatching { ClockStyle.valueOf(it) }.getOrNull() }
-                ?: ClockStyle.FLOAT_BUBBLE,
-            accentThemeId = prefs[Keys.ACCENT_THEME_ID] ?: "coral",
-            use24HourFormat = prefs[Keys.USE_24_HOUR] ?: true,
-            showSeconds = prefs[Keys.SHOW_SECONDS] ?: true,
+                ?: defaults.clockStyle,
+            accentThemeId = prefs[Keys.ACCENT_THEME_ID] ?: defaults.accentThemeId,
+            use24HourFormat = prefs[Keys.USE_24_HOUR] ?: defaults.use24HourFormat,
+            showSeconds = prefs[Keys.SHOW_SECONDS] ?: defaults.showSeconds,
             nightModeOption = prefs[Keys.NIGHT_MODE_OPTION]
                 ?.let { runCatching { NightModeOption.valueOf(it) }.getOrNull() }
-                ?: NightModeOption.AUTO,
-            nightModeLuxThreshold = prefs[Keys.NIGHT_MODE_LUX] ?: 12f,
-            redTintInNightMode = prefs[Keys.RED_TINT_NIGHT_MODE] ?: false,
-            oledBurnInProtection = prefs[Keys.OLED_PROTECTION] ?: true,
-            dimBrightnessInNightMode = prefs[Keys.DIM_IN_NIGHT_MODE] ?: true,
-            autoLaunchOnLandscapeCharge = prefs[Keys.AUTO_LAUNCH_IN_APP] ?: true,
-            backgroundAutoTriggerEnabled = prefs[Keys.BG_AUTO_TRIGGER] ?: true,
-            onlyWhenLocked = prefs[Keys.ONLY_WHEN_LOCKED] ?: true,
-            autoExitOnUnplugOrPortrait = prefs[Keys.AUTO_EXIT_UNPLUG] ?: true,
-            requireProppedUpAngle = prefs[Keys.REQUIRE_PROPPED_UP] ?: false,
+                ?: defaults.nightModeOption,
+            nightModeLuxThreshold = prefs[Keys.NIGHT_MODE_LUX] ?: defaults.nightModeLuxThreshold,
+            redTintInNightMode = prefs[Keys.RED_TINT_NIGHT_MODE] ?: defaults.redTintInNightMode,
+            oledBurnInProtection = prefs[Keys.OLED_PROTECTION] ?: defaults.oledBurnInProtection,
+            dimBrightnessInNightMode = prefs[Keys.DIM_IN_NIGHT_MODE] ?: defaults.dimBrightnessInNightMode,
+            autoLaunchOnLandscapeCharge = prefs[Keys.AUTO_LAUNCH_IN_APP] ?: defaults.autoLaunchOnLandscapeCharge,
+            backgroundAutoTriggerEnabled = prefs[Keys.BG_AUTO_TRIGGER] ?: defaults.backgroundAutoTriggerEnabled,
+            onlyWhenLocked = prefs[Keys.ONLY_WHEN_LOCKED] ?: defaults.onlyWhenLocked,
+            autoExitOnUnplugOrPortrait = prefs[Keys.AUTO_EXIT_UNPLUG] ?: defaults.autoExitOnUnplugOrPortrait,
+            requireProppedUpAngle = prefs[Keys.REQUIRE_PROPPED_UP] ?: defaults.requireProppedUpAngle,
+            liveAlertsEnabled = prefs[Keys.LIVE_ALERTS_ENABLED] ?: defaults.liveAlertsEnabled,
+            hideAlertContentWhenLocked = prefs[Keys.HIDE_ALERT_CONTENT_LOCKED] ?: defaults.hideAlertContentWhenLocked,
+            weatherCityName = prefs[Keys.WEATHER_CITY] ?: defaults.weatherCityName,
+            weatherLat = prefs[Keys.WEATHER_LAT] ?: defaults.weatherLat,
+            weatherLon = prefs[Keys.WEATHER_LON] ?: defaults.weatherLon,
+            leftWidgetOrder = parseWidgetList(prefs[Keys.LEFT_WIDGETS], defaults.leftWidgetOrder),
+            rightWidgetOrder = parseWidgetList(prefs[Keys.RIGHT_WIDGETS], defaults.rightWidgetOrder),
             photoUris = prefs[Keys.PHOTO_URIS]
                 ?.split("\n")
                 ?.filter { it.isNotBlank() }
@@ -129,11 +145,45 @@ class StandByPreferencesRepository(private val context: Context) {
         context.standByDataStore.edit { it[Keys.REQUIRE_PROPPED_UP] = enabled }
     }
 
+    suspend fun setLiveAlertsEnabled(enabled: Boolean) {
+        context.standByDataStore.edit { it[Keys.LIVE_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun setHideAlertContentWhenLocked(enabled: Boolean) {
+        context.standByDataStore.edit { it[Keys.HIDE_ALERT_CONTENT_LOCKED] = enabled }
+    }
+
+    suspend fun setWeatherLocation(cityName: String, lat: Double, lon: Double) {
+        context.standByDataStore.edit {
+            it[Keys.WEATHER_CITY] = cityName
+            it[Keys.WEATHER_LAT] = lat
+            it[Keys.WEATHER_LON] = lon
+        }
+    }
+
+    suspend fun setLeftWidgetOrder(widgets: List<WidgetType>) {
+        if (widgets.isEmpty()) return
+        context.standByDataStore.edit { it[Keys.LEFT_WIDGETS] = widgets.joinToString(",") { w -> w.name } }
+    }
+
+    suspend fun setRightWidgetOrder(widgets: List<WidgetType>) {
+        if (widgets.isEmpty()) return
+        context.standByDataStore.edit { it[Keys.RIGHT_WIDGETS] = widgets.joinToString(",") { w -> w.name } }
+    }
+
     suspend fun setPhotoUris(uris: List<String>) {
         context.standByDataStore.edit { it[Keys.PHOTO_URIS] = uris.joinToString("\n") }
     }
 
     suspend fun setAmbientWallpaperIndex(index: Int) {
         context.standByDataStore.edit { it[Keys.AMBIENT_WALLPAPER_INDEX] = index }
+    }
+
+    private fun parseWidgetList(raw: String?, fallback: List<WidgetType>): List<WidgetType> {
+        if (raw.isNullOrBlank()) return fallback
+        val parsed = raw.split(",")
+            .mapNotNull { token -> runCatching { WidgetType.valueOf(token.trim()) }.getOrNull() }
+            .distinct()
+        return parsed.ifEmpty { fallback }
     }
 }

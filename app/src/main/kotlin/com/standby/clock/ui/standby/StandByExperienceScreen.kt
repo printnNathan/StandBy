@@ -37,8 +37,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -76,6 +79,7 @@ import kotlin.math.sin
 fun StandByExperienceScreen(
     uiState: StandByUiState,
     isExiting: Boolean = false,
+    isDeviceLocked: Boolean = false,
     onSelectClockStyle: (ClockStyle) -> Unit,
     onSelectAccent: (String) -> Unit,
     onSelectMode: (StandByMode) -> Unit,
@@ -90,6 +94,10 @@ fun StandByExperienceScreen(
     onAdjustTimerMinutes: (Int) -> Unit,
     onToggleStopwatch: () -> Unit,
     onResetStopwatch: () -> Unit,
+    onToggleMediaPlayPause: () -> Unit = {},
+    onSkipMediaNext: () -> Unit = {},
+    onSkipMediaPrevious: () -> Unit = {},
+    onDismissLiveAlert: () -> Unit = {},
     onPickPhotos: (() -> Unit)?,
     onClearPhotos: (() -> Unit)? = null,
     onExit: () -> Unit
@@ -121,6 +129,14 @@ fun StandByExperienceScreen(
         if (showHud && !showCustomizeSheet) {
             delay(4_000L)
             showHud = false
+        }
+    }
+
+    // Auto-dismiss live notification alert banner after 6 seconds
+    LaunchedEffect(uiState.latestAlert?.id) {
+        if (uiState.latestAlert != null) {
+            delay(6_000L)
+            onDismissLiveAlert()
         }
     }
 
@@ -203,13 +219,19 @@ fun StandByExperienceScreen(
                         preferences = prefs,
                         sensors = uiState.sensors,
                         tools = uiState.tools,
+                        weather = uiState.weather,
+                        nowPlaying = uiState.nowPlaying,
+                        isNotificationAccessConnected = uiState.isNotificationAccessConnected,
                         isNightMode = isNightMode,
                         now = now,
                         onToggleTimer = onToggleTimer,
                         onResetTimer = onResetTimer,
                         onAdjustTimerMinutes = onAdjustTimerMinutes,
                         onToggleStopwatch = onToggleStopwatch,
-                        onResetStopwatch = onResetStopwatch
+                        onResetStopwatch = onResetStopwatch,
+                        onToggleMediaPlayPause = onToggleMediaPlayPause,
+                        onSkipMediaNext = onSkipMediaNext,
+                        onSkipMediaPrevious = onSkipMediaPrevious
                     )
                     StandByMode.PHOTOS -> PhotosModeScreen(
                         preferences = prefs,
@@ -225,6 +247,73 @@ fun StandByExperienceScreen(
                         now = now,
                         onClockStyleChanged = onSelectClockStyle
                     )
+                }
+            }
+        }
+
+        // iOS-style Minimal Live Notification Alert Banner (with Lockscreen Privacy Mode)
+        val liveAlert = uiState.latestAlert
+        AnimatedVisibility(
+            visible = isLandscapeReady && !isExiting && liveAlert != null && !showHud && !showCustomizeSheet,
+            enter = fadeIn(tween(260)) + slideInVertically { -it },
+            exit = fadeOut(tween(240)) + slideOutVertically { -it },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 18.dp, start = 40.dp, end = 40.dp)
+        ) {
+            if (liveAlert != null) {
+                val hidePrivate = isDeviceLocked && prefs.hideAlertContentWhenLocked
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(Color(0xEB18181C))
+                        .border(1.dp, effectivePalette.primary.copy(alpha = 0.42f), RoundedCornerShape(28.dp))
+                        .clickable(onClick = onDismissLiveAlert)
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(effectivePalette.primary.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (hidePrivate) Icons.Rounded.Lock else Icons.Rounded.Notifications,
+                            contentDescription = null,
+                            tint = effectivePalette.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Text(
+                            text = liveAlert.appName.uppercase(),
+                            color = effectivePalette.primary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.2.sp,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (hidePrivate) "Nova notificação • Desbloqueie para ler" else liveAlert.title,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!hidePrivate && liveAlert.message.isNotBlank()) {
+                            Text(
+                                text = liveAlert.message,
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }

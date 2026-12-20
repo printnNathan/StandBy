@@ -100,6 +100,10 @@ class StandByDreamService : DreamService(), LifecycleOwner, SavedStateRegistryOw
                         onAdjustTimerMinutes = viewModel::adjustTimerMinutes,
                         onToggleStopwatch = viewModel::toggleStopwatch,
                         onResetStopwatch = viewModel::resetStopwatch,
+                        onToggleMediaPlayPause = viewModel::toggleMediaPlayPause,
+                        onSkipMediaNext = viewModel::skipMediaNext,
+                        onSkipMediaPrevious = viewModel::skipMediaPrevious,
+                        onDismissLiveAlert = viewModel::dismissLiveAlert,
                         onPickPhotos = null, // Photo picker requires Activity context
                         onExit = { finish() }
                     )

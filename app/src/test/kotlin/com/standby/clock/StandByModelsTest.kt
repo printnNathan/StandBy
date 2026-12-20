@@ -5,6 +5,12 @@ import com.standby.clock.data.DeviceSensorState
 import com.standby.clock.data.NightModeOption
 import com.standby.clock.data.StandByPalettes
 import com.standby.clock.data.StandByPreferences
+import com.standby.clock.data.WeatherConditionKind
+import com.standby.clock.data.WeatherRepository
+import com.standby.clock.data.WidgetType
+import com.standby.clock.engine.LiveAlertItem
+import com.standby.clock.engine.NowPlayingState
+import com.standby.clock.engine.StandByMediaAndAlertsHub
 import com.standby.clock.engine.StandBySessionTracker
 import com.standby.clock.ui.standby.formatAmPm
 import com.standby.clock.ui.standby.formatHours
@@ -109,5 +115,60 @@ class StandByModelsTest {
         StandBySessionTracker.onAutoExitedToPortrait()
         assertFalse(StandBySessionTracker.dismissedWhileChargingLandscape)
         assertTrue(resetCallbackFired)
+    }
+
+    @Test
+    fun weatherWmoMapping_returnsLocalizedLabelsAndKinds() {
+        val (clearDayLabel, clearDayKind) = WeatherRepository.mapWmoWeatherCode(0, isDay = true)
+        assertEquals("Céu limpo", clearDayLabel)
+        assertEquals(WeatherConditionKind.CLEAR_DAY, clearDayKind)
+
+        val (clearNightLabel, clearNightKind) = WeatherRepository.mapWmoWeatherCode(0, isDay = false)
+        assertEquals("Noite limpa", clearNightLabel)
+        assertEquals(WeatherConditionKind.CLEAR_NIGHT, clearNightKind)
+
+        val (rainLabel, rainKind) = WeatherRepository.mapWmoWeatherCode(63, isDay = true)
+        assertEquals("Chuva", rainLabel)
+        assertEquals(WeatherConditionKind.RAIN, rainKind)
+
+        val (stormLabel, stormKind) = WeatherRepository.mapWmoWeatherCode(95, isDay = false)
+        assertEquals("Tempestade", stormLabel)
+        assertEquals(WeatherConditionKind.STORM, stormKind)
+    }
+
+    @Test
+    fun mediaAndAlertsHub_updatesAndClearsLiveState() {
+        StandByMediaAndAlertsHub.setListenerConnected(true)
+        StandByMediaAndAlertsHub.updateNowPlaying(
+            NowPlayingState(
+                hasActiveSession = true,
+                title = "Blinding Lights",
+                artist = "The Weeknd",
+                appName = "Spotify",
+                isPlaying = true
+            )
+        )
+        assertTrue(StandByMediaAndAlertsHub.nowPlaying.value.isPlaying)
+        assertEquals("Spotify", StandByMediaAndAlertsHub.nowPlaying.value.appName)
+
+        StandByMediaAndAlertsHub.postLiveAlert(
+            LiveAlertItem(id = "1", appName = "WhatsApp", title = "Ana", message = "Oi!")
+        )
+        assertEquals("WhatsApp", StandByMediaAndAlertsHub.latestAlert.value?.appName)
+
+        StandByMediaAndAlertsHub.dismissCurrentAlert()
+        assertEquals(null, StandByMediaAndAlertsHub.latestAlert.value)
+
+        StandByMediaAndAlertsHub.setListenerConnected(false)
+        assertFalse(StandByMediaAndAlertsHub.nowPlaying.value.hasActiveSession)
+    }
+
+    @Test
+    fun defaultStacks_includeMusicAndWeatherWidgets() {
+        val prefs = StandByPreferences()
+        assertTrue(WidgetType.NOW_PLAYING in prefs.leftWidgetOrder)
+        assertTrue(WidgetType.WEATHER in prefs.rightWidgetOrder)
+        assertTrue(prefs.liveAlertsEnabled)
+        assertTrue(prefs.hideAlertContentWhenLocked)
     }
 }

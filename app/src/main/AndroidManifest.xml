@@ -3,6 +3,8 @@
 
     <!-- Required for launching StandBy over lockscreen / from background on Android 10+ -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Live weather widget (Open-Meteo) -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Required for silent charging + orientation monitor service -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -64,6 +66,16 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <service
+            android:name=".engine.StandByNotificationListenerService"
+            android:exported="true"
+            android:label="StandBy Música e Alertas"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".engine.StandByDreamService"

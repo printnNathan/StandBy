@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bedtime
@@ -34,15 +36,20 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenLockLandscape
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -50,6 +57,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +75,9 @@ import com.standby.clock.data.ClockStyle
 import com.standby.clock.data.NightModeOption
 import com.standby.clock.data.StandByMode
 import com.standby.clock.data.StandByPalettes
+import com.standby.clock.data.WeatherCityPreset
+import com.standby.clock.data.WeatherCityPresets
+import com.standby.clock.data.WidgetType
 import com.standby.clock.ui.StandByUiState
 import com.standby.clock.ui.standby.formatHours
 import com.standby.clock.ui.standby.formatMinutes
@@ -84,15 +97,23 @@ fun SetupDashboardScreen(
     uiState: StandByUiState,
     hasOverlayPermission: Boolean,
     hasNotificationPermission: Boolean,
+    hasNotificationAccess: Boolean,
     onLaunchStandBy: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenDreamSettings: () -> Unit,
     onSetBackgroundAutoTrigger: (Boolean) -> Unit,
     onSetOnlyWhenLocked: (Boolean) -> Unit,
     onSetAutoExit: (Boolean) -> Unit,
     onSetRequireProppedUp: (Boolean) -> Unit,
+    onSetLiveAlertsEnabled: (Boolean) -> Unit,
+    onSetHideAlertContentWhenLocked: (Boolean) -> Unit,
+    onSelectWeatherCity: (WeatherCityPreset) -> Unit,
+    onSearchWeatherCity: (String, (Boolean) -> Unit) -> Unit,
+    onToggleWidgetInStack: (Boolean, WidgetType) -> Unit,
+    onMoveWidgetInStack: (Boolean, WidgetType, Boolean) -> Unit,
     onSelectMode: (StandByMode) -> Unit,
     onSelectClockStyle: (ClockStyle) -> Unit,
     onSelectAccent: (String) -> Unit,
@@ -595,6 +616,324 @@ fun SetupDashboardScreen(
             }
         }
 
+        // Music & Live Alerts (NotificationListenerService)
+        item {
+            SectionTitle("Música ao Vivo e Alertas (Estilo iOS)")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(24.dp))
+            ) {
+                ActionStepRow(
+                    icon = Icons.Rounded.MusicNote,
+                    title = "Acesso a Música e Notificações",
+                    subtitle = if (hasNotificationAccess) {
+                        "Conectado! Spotify, YouTube Music e alertas ativos no StandBy."
+                    } else {
+                        "Ative \"StandBy Música e Alertas\" para controlar músicas e ver banners."
+                    },
+                    done = hasNotificationAccess,
+                    accent = accent,
+                    onClick = onOpenNotificationAccessSettings
+                )
+
+                HorizontalDivider(color = HairlineBorder, modifier = Modifier.padding(horizontal = 16.dp))
+
+                ToggleSettingRow(
+                    title = "Alertas minimalistas no StandBy",
+                    subtitle = "Mostra banners discretos por 6s ao receber notificações",
+                    checked = prefs.liveAlertsEnabled,
+                    accent = accent,
+                    onCheckedChange = onSetLiveAlertsEnabled
+                )
+
+                HorizontalDivider(color = HairlineBorder, modifier = Modifier.padding(horizontal = 16.dp))
+
+                ToggleSettingRow(
+                    title = "Privacidade na tela bloqueada",
+                    subtitle = "Oculta o texto da mensagem enquanto o aparelho estiver travado",
+                    checked = prefs.hideAlertContentWhenLocked,
+                    accent = accent,
+                    onCheckedChange = onSetHideAlertContentWhenLocked
+                )
+            }
+        }
+
+        // Live Weather City Picker (Open-Meteo — zero GPS permission!)
+        item {
+            var cityQuery by remember { mutableStateOf("") }
+            var citySearchStatus by remember { mutableStateOf<String?>(null) }
+
+            SectionTitle("Clima ao Vivo")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(24.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WbSunny,
+                            contentDescription = null,
+                            tint = Color(0xFFFFD60A),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = uiState.weather.cityName,
+                                color = TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = uiState.weather.conditionLabel,
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Text(
+                        text = uiState.weather.temperatureC?.let { "$it°" } ?: "--°",
+                        color = accent,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = cityQuery,
+                        onValueChange = {
+                            cityQuery = it
+                            citySearchStatus = null
+                        },
+                        placeholder = { Text("Buscar cidade (ex.: Campinas)", color = TextSecondary, fontSize = 13.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = HairlineBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = accent
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(accent)
+                            .clickable {
+                                if (cityQuery.isNotBlank()) {
+                                    citySearchStatus = "Buscando..."
+                                    onSearchWeatherCity(cityQuery) { ok ->
+                                        citySearchStatus = if (ok) {
+                                            cityQuery = ""
+                                            "Cidade atualizada!"
+                                        } else {
+                                            "Cidade não encontrada."
+                                        }
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = "Buscar", tint = Color.Black)
+                    }
+                }
+
+                if (citySearchStatus != null) {
+                    Text(
+                        text = citySearchStatus!!,
+                        color = accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WeatherCityPresets.popular.forEach { preset ->
+                        val selected = prefs.weatherCityName.startsWith(preset.name, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) accent.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.06f))
+                                .border(1.dp, if (selected) accent else HairlineBorder, CircleShape)
+                                .clickable { onSelectWeatherCity(preset) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = preset.name,
+                                color = if (selected) accent else TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Smart Stack Editor (Left & Right stacks customizable & reorderable!)
+        item {
+            var editingLeft by remember { mutableStateOf(true) }
+            val activeStack = if (editingLeft) prefs.leftWidgetOrder else prefs.rightWidgetOrder
+
+            SectionTitle("Editor de Smart Stacks (Widgets)")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, HairlineBorder, RoundedCornerShape(24.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(true to "Pilha Esquerda (${prefs.leftWidgetOrder.size})", false to "Pilha Direita (${prefs.rightWidgetOrder.size})")
+                        .forEach { (isLeft, label) ->
+                            val selected = editingLeft == isLeft
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) accent else Color.Transparent)
+                                    .clickable { editingLeft = isLeft }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Color.Black else TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                }
+
+                // Active widgets with Up/Down reorder buttons
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    activeStack.forEachIndexed { idx, widget ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.05f))
+                                .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${idx + 1}. ${widget.displayName}",
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = if (idx > 0) 0.1f else 0.03f))
+                                    .clickable(enabled = idx > 0) {
+                                        onMoveWidgetInStack(editingLeft, widget, true)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ArrowUpward,
+                                    contentDescription = "Subir",
+                                    tint = if (idx > 0) TextPrimary else TextSecondary.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = if (idx < activeStack.lastIndex) 0.1f else 0.03f))
+                                    .clickable(enabled = idx < activeStack.lastIndex) {
+                                        onMoveWidgetInStack(editingLeft, widget, false)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ArrowDownward,
+                                    contentDescription = "Descer",
+                                    tint = if (idx < activeStack.lastIndex) TextPrimary else TextSecondary.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Toggle pills for all 8 widgets
+                Text(
+                    text = "Toque para incluir ou remover widgets desta pilha:",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WidgetType.entries.forEach { widget ->
+                        val active = widget in activeStack
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f))
+                                .border(1.dp, if (active) accent else HairlineBorder, CircleShape)
+                                .clickable { onToggleWidgetInStack(editingLeft, widget) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = (if (active) "✓ " else "+ ") + widget.displayName,
+                                color = if (active) accent else TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Photos Gallery
         item {
             SectionTitle("Modo Fotos")
@@ -986,15 +1325,23 @@ private fun SetupDashboardPreview() {
             uiState = StandByUiState(),
             hasOverlayPermission = false,
             hasNotificationPermission = true,
+            hasNotificationAccess = false,
             onLaunchStandBy = {},
             onRequestOverlayPermission = {},
             onRequestNotificationPermission = {},
+            onOpenNotificationAccessSettings = {},
             onOpenBatterySettings = {},
             onOpenDreamSettings = {},
             onSetBackgroundAutoTrigger = {},
             onSetOnlyWhenLocked = {},
             onSetAutoExit = {},
             onSetRequireProppedUp = {},
+            onSetLiveAlertsEnabled = {},
+            onSetHideAlertContentWhenLocked = {},
+            onSelectWeatherCity = {},
+            onSearchWeatherCity = { _, _ -> },
+            onToggleWidgetInStack = { _, _ -> },
+            onMoveWidgetInStack = { _, _, _ -> },
             onSelectMode = {},
             onSelectClockStyle = {},
             onSelectAccent = {},

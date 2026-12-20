@@ -25,6 +25,8 @@ enum class NightModeOption(val displayName: String) {
 enum class WidgetType(val displayName: String) {
     ANALOG_CLOCK("Relógio Analógico"),
     DIGITAL_CLOCK("Relógio Digital"),
+    NOW_PLAYING("Música ao Vivo"),
+    WEATHER("Clima"),
     CALENDAR("Calendário"),
     BATTERY("Bateria"),
     FOCUS_TIMER("Timer Foco"),
@@ -126,15 +128,22 @@ data class StandByPreferences(
     val onlyWhenLocked: Boolean = true,
     val autoExitOnUnplugOrPortrait: Boolean = true,
     val requireProppedUpAngle: Boolean = false,
+    val liveAlertsEnabled: Boolean = true,
+    val hideAlertContentWhenLocked: Boolean = true,
+    val weatherCityName: String = "São Paulo",
+    val weatherLat: Double = -23.5505,
+    val weatherLon: Double = -46.6333,
     val photoUris: List<String> = emptyList(),
     val ambientWallpaperIndex: Int = 0,
     val leftWidgetOrder: List<WidgetType> = listOf(
         WidgetType.ANALOG_CLOCK,
+        WidgetType.NOW_PLAYING,
         WidgetType.DIGITAL_CLOCK,
         WidgetType.FOCUS_TIMER
     ),
     val rightWidgetOrder: List<WidgetType> = listOf(
         WidgetType.CALENDAR,
+        WidgetType.WEATHER,
         WidgetType.BATTERY,
         WidgetType.STOPWATCH
     )

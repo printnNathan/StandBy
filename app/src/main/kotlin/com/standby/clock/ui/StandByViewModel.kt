@@ -13,6 +13,13 @@ import com.standby.clock.data.NightModeOption
 import com.standby.clock.data.StandByMode
 import com.standby.clock.data.StandByPreferences
 import com.standby.clock.data.StandByPreferencesRepository
+import com.standby.clock.data.WeatherCityPreset
+import com.standby.clock.data.WeatherRepository
+import com.standby.clock.data.WeatherState
+import com.standby.clock.data.WidgetType
+import com.standby.clock.engine.LiveAlertItem
+import com.standby.clock.engine.NowPlayingState
+import com.standby.clock.engine.StandByMediaAndAlertsHub
 import com.standby.clock.engine.StandByMonitorService
 import com.standby.clock.engine.StandBySensorMonitor
 import com.standby.clock.engine.StandBySessionTracker
@@ -25,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
@@ -46,6 +54,10 @@ data class StandByUiState(
     val preferences: StandByPreferences = StandByPreferences(),
     val sensors: DeviceSensorState = DeviceSensorState(),
     val tools: InteractiveToolsState = InteractiveToolsState(),
+    val weather: WeatherState = WeatherState(),
+    val nowPlaying: NowPlayingState = NowPlayingState(),
+    val latestAlert: LiveAlertItem? = null,
+    val isNotificationAccessConnected: Boolean = false,
     /** True when the environment is steadily dark (after debounce) and dimming should engage */
     val isDarkDimActive: Boolean = false,
     /** True only when dark/night mode AND the user explicitly enabled red color tint */
@@ -57,9 +69,13 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
 
     private val repository = StandByPreferencesRepository(application)
     private val sensorMonitor = StandBySensorMonitor(application)
+    private val weatherRepository = WeatherRepository()
 
     private val _tools = MutableStateFlow(InteractiveToolsState())
     val tools: StateFlow<InteractiveToolsState> = _tools.asStateFlow()
+
+    private val _weather = MutableStateFlow(WeatherState(isLoading = true))
+    private val _lastStableDark = MutableStateFlow(false)
 
     private val prefsFlow = repository.preferencesFlow.stateIn(
         scope = viewModelScope,
@@ -72,8 +88,6 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = DeviceSensorState()
     )
-
-    private val _lastStableDark = MutableStateFlow(false)
 
     // Debounced + hysteresis ambient light detector so brief hand shadows never cause abrupt flashing
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -95,7 +109,6 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
                         sensors.ambientLux <= threshold
                     }
                     if (wantsDark != currentlyDark) {
-                        // Wait 2.5s before dimming, 1.4s before brightening back up
                         delay(if (wantsDark) 2_500L else 1_400L)
                         _lastStableDark.value = wantsDark
                         emit(wantsDark)
@@ -111,21 +124,41 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         initialValue = false
     )
 
+    private val liveHubFlow = combine(
+        StandByMediaAndAlertsHub.nowPlaying,
+        StandByMediaAndAlertsHub.latestAlert,
+        StandByMediaAndAlertsHub.isListenerConnected,
+        StandBySessionTracker.isMonitorRunning
+    ) { nowPlaying, alert, listenerConnected, monitorRunning ->
+        LiveHubBundle(nowPlaying, alert, listenerConnected, monitorRunning)
+    }
+
     val uiState: StateFlow<StandByUiState> = combine(
         prefsFlow,
         sensorsFlow,
         _tools,
+        _weather,
         debouncedDarkFlow,
-        StandBySessionTracker.isMonitorRunning
-    ) { prefs, sensors, toolsState, isDark, monitorRunning ->
+        liveHubFlow
+    ) { values ->
+        val prefs = values[0] as StandByPreferences
+        val sensors = values[1] as DeviceSensorState
+        val toolsState = values[2] as InteractiveToolsState
+        val weatherState = values[3] as WeatherState
+        val isDark = values[4] as Boolean
+        val hub = values[5] as LiveHubBundle
         val redTintActive = isDark && prefs.redTintInNightMode
         StandByUiState(
             preferences = prefs,
             sensors = sensors,
             tools = toolsState,
+            weather = weatherState,
+            nowPlaying = hub.nowPlaying,
+            latestAlert = if (prefs.liveAlertsEnabled) hub.latestAlert else null,
+            isNotificationAccessConnected = hub.listenerConnected,
             isDarkDimActive = isDark,
             isNightModeActive = redTintActive,
-            isMonitorRunning = monitorRunning
+            isMonitorRunning = hub.monitorRunning
         )
     }.stateIn(
         scope = viewModelScope,
@@ -165,6 +198,74 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
+
+        // Live Weather fetcher: refreshes when city changes and periodically every 20 minutes
+        viewModelScope.launch {
+            prefsFlow
+                .map { Triple(it.weatherCityName, it.weatherLat, it.weatherLon) }
+                .distinctUntilChanged()
+                .collect { (city, lat, lon) ->
+                    refreshWeatherNow(city, lat, lon)
+                }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(20 * 60 * 1_000L)
+                val p = prefsFlow.value
+                refreshWeatherNow(p.weatherCityName, p.weatherLat, p.weatherLon)
+            }
+        }
+    }
+
+    private fun refreshWeatherNow(city: String, lat: Double, lon: Double) = viewModelScope.launch {
+        _weather.update { it.copy(cityName = city, isLoading = true) }
+        _weather.value = weatherRepository.fetchWeather(city, lat, lon)
+    }
+
+    fun selectWeatherCity(preset: WeatherCityPreset) = viewModelScope.launch {
+        repository.setWeatherLocation(preset.name, preset.lat, preset.lon)
+    }
+
+    fun searchAndSetWeatherCity(query: String, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+        val found = weatherRepository.searchCity(query)
+        if (found != null) {
+            repository.setWeatherLocation(found.name, found.lat, found.lon)
+            onResult(true)
+        } else {
+            onResult(false)
+        }
+    }
+
+    // --- Media & Live Alert controls ---
+
+    fun toggleMediaPlayPause() = StandByMediaAndAlertsHub.togglePlayPause()
+    fun skipMediaNext() = StandByMediaAndAlertsHub.skipNext()
+    fun skipMediaPrevious() = StandByMediaAndAlertsHub.skipPrevious()
+    fun dismissLiveAlert() = StandByMediaAndAlertsHub.dismissCurrentAlert()
+
+    // --- Smart Stack Editor mutations ---
+
+    fun toggleWidgetInStack(isLeftStack: Boolean, widget: WidgetType) = viewModelScope.launch {
+        val current = if (isLeftStack) prefsFlow.value.leftWidgetOrder else prefsFlow.value.rightWidgetOrder
+        val updated = if (widget in current) {
+            if (current.size <= 1) current else current - widget
+        } else {
+            current + widget
+        }
+        if (isLeftStack) repository.setLeftWidgetOrder(updated)
+        else repository.setRightWidgetOrder(updated)
+    }
+
+    fun moveWidgetInStack(isLeftStack: Boolean, widget: WidgetType, moveUp: Boolean) = viewModelScope.launch {
+        val current = (if (isLeftStack) prefsFlow.value.leftWidgetOrder else prefsFlow.value.rightWidgetOrder).toMutableList()
+        val index = current.indexOf(widget)
+        if (index == -1) return@launch
+        val target = if (moveUp) index - 1 else index + 1
+        if (target !in current.indices) return@launch
+        current.removeAt(index)
+        current.add(target, widget)
+        if (isLeftStack) repository.setLeftWidgetOrder(current)
+        else repository.setRightWidgetOrder(current)
     }
 
     // --- Preference mutations ---
@@ -213,6 +314,14 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         repository.setAutoLaunchOnLandscapeCharge(enabled)
     }
 
+    fun setLiveAlertsEnabled(enabled: Boolean) = viewModelScope.launch {
+        repository.setLiveAlertsEnabled(enabled)
+    }
+
+    fun setHideAlertContentWhenLocked(enabled: Boolean) = viewModelScope.launch {
+        repository.setHideAlertContentWhenLocked(enabled)
+    }
+
     fun setBackgroundAutoTriggerEnabled(enabled: Boolean, hasOverlayPermission: Boolean) = viewModelScope.launch {
         repository.setBackgroundAutoTriggerEnabled(enabled)
         val app = getApplication<Application>()
@@ -254,7 +363,6 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
 
             uris.mapNotNull { uri ->
                 copyAndOptimizePhoto(resolver, uri, photosDir) ?: run {
-                    // Fallback to direct URI with persistable permission if decoding fails
                     runCatching {
                         resolver.takePersistableUriPermission(
                             uri,
@@ -287,7 +395,6 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         uri: Uri,
         targetDir: File
     ): String? = runCatching {
-        // Read bounds first to avoid OOM on high-MP phone cameras
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, boundsOpts) }
         val maxDim = 1920
@@ -345,4 +452,11 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
     fun resetStopwatch() {
         _tools.update { it.copy(stopwatchMillis = 0L, isStopwatchRunning = false) }
     }
+
+    private data class LiveHubBundle(
+        val nowPlaying: NowPlayingState,
+        val latestAlert: LiveAlertItem?,
+        val listenerConnected: Boolean,
+        val monitorRunning: Boolean
+    )
 }

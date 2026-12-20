@@ -69,15 +69,17 @@ Este projeto nasceu como um desafio prático de **engenharia reversa de produto 
 * **Integração Nativa com Protetor de Tela (`DreamService`):** implementação oficial da API `DreamService` hospedando Jetpack Compose com `LifecycleOwner`, `SavedStateRegistryOwner` e `ViewModelStoreOwner`.
 
 ### 🧩 3 Modos Interativos (Swipe Horizontal `↔`)
-1. **Widgets (*Smart Stacks*):** dois painéis translúcidos lado a lado com rolagem vertical independente (`VerticalPager`) e 6 widgets interativos:
-   * Relógio Analógico com ponteiro contínuo
-   * Relógio Digital em destaque
-   * Calendário mensal ao vivo com destaque do dia atual
-   * Anel de Bateria e tipo de carregamento
+1. **Widgets (*Smart Stacks* personalizáveis):** dois painéis translúcidos lado a lado com rolagem vertical independente (`VerticalPager`), **Editor de Pilhas** no Dashboard (escolha e reordene quais widgets ficam à esquerda ou à direita) e **8 widgets interativos**:
+   * **Música ao Vivo (*Now Playing*):** capa do álbum, faixa, artista e controles reais (*Play/Pause/Anterior/Próxima*) integrados ao Spotify, YouTube Music e players do Android via `MediaSessionManager`
+   * **Clima ao Vivo:** temperatura, condição localizada e máx./mín. via **Open-Meteo** com busca de qualquer cidade do mundo (zero permissão de GPS!)
+   * **Relógio Analógico** com ponteiro contínuo
+   * **Relógio Digital** em destaque
+   * **Calendário mensal** ao vivo com destaque do dia atual
+   * **Anel de Bateria** e tipo de carregamento
    * **Timer de Foco** interativo (iniciar, pausar, `±5 min`, resetar direto no modo descanso)
    * **Cronômetro** ao vivo com décimos de segundo
 2. **Fotos & Galeria Ambiente:**
-   * Integração com o **Android Photo Picker nativo** (`PickMultipleVisualMedia`) com persistência de URIs — **sem exigir permissões invasivas de galeria**, 100% aderente às diretrizes da Play Store.
+   * Integração com o **Android Photo Picker nativo** (`PickMultipleVisualMedia`) com cópia otimizada em armazenamento privado do app e desbloqueio seguro (`requestDismissKeyguard`) quando acionado da tela bloqueada — **sem exigir permissões invasivas de galeria**, 100% aderente às diretrizes da Play Store.
    * Slideshow com *crossfade* e efeito *Ken Burns* suave + 4 artes procedurais animadas em `Canvas`.
 3. **Relógios em Tela Cheia (Swipe Vertical `↕`):**
    * **Float:** números orgânicos com gradiente e flutuação sutil
@@ -85,6 +87,10 @@ Este projeto nasceu como um desafio prático de **engenharia reversa de produto 
    * **Analógico Studio:** mostrador desenhado em `Canvas` com 60 marcações e complicação de data
    * **Flip Retro:** cartões mecânicos com linha de dobra central e transição vertical animada
    * **Solar Glow:** halo radial luminoso minimalista
+
+### 🔔 Alertas Minimalistas & Privacidade na Tela Bloqueada
+* **Live Alerts estilo iOS:** banners flutuantes discretos por 6 segundos no topo do StandBy ao receber notificações relevantes (WhatsApp, alarmes, mensagens).
+* **Modo Privacidade:** quando o aparelho está bloqueado, oculta automaticamente o conteúdo das mensagens (*"Nova notificação • Desbloqueie para ler"*).
 
 ### 🎨 Personalização & Proteção OLED
 * **Edição ao Vivo (Toque Longo):** segure a tela dentro do StandBy para alterar entre **7 paletas de cores**, estilo de relógio, formato 24h/AM-PM, segundos, fotos e comportamento noturno.
@@ -220,13 +226,15 @@ O APK será gerado em `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
-## 🗺️ Roadmap
+## 🗺️ Roadmap & Publicação
 
-- [ ] Widget de controle de mídia ao vivo (Spotify / YouTube Music via `NotificationListenerService`)
-- [ ] Widget de previsão do tempo com localização opcional
-- [ ] Editor visual *drag-and-drop* para reordenar widgets nos *Smart Stacks*
-- [ ] Suporte a widgets de terceiros do Android (`AppWidgetHost`)
-- [ ] Ícone adaptativo customizado e pipeline de release `.aab` para Google Play Store
+- [x] Widget de controle de mídia ao vivo (Spotify / YouTube Music via `NotificationListenerService` + `MediaSessionManager`)
+- [x] Widget de previsão do tempo ao vivo (Open-Meteo + busca de cidades sem GPS)
+- [x] Editor visual para escolher e reordenar widgets nos *Smart Stacks*
+- [x] Alertas minimalistas de notificações com modo privacidade na tela bloqueada
+- [x] Ícone adaptativo customizado, GitHub Actions CI, build `.aab` com R8/ProGuard, [Política de Privacidade](PRIVACY_POLICY.md) e [Checklist Play Store](docs/PLAY_STORE_CHECKLIST.md)
+- [ ] Suporte opcional a widgets de terceiros do Android (`AppWidgetHost`)
+- [ ] Publicação oficial na Google Play Store (Teste Fechado → Produção)
 
 ---
 

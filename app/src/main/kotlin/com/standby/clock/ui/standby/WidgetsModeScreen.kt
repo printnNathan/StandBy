@@ -1,6 +1,7 @@
 package com.standby.clock.ui.standby
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,13 +25,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Thunderstorm
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.WbCloudy
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,19 +51,25 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.standby.clock.data.AccentPalette
 import com.standby.clock.data.DeviceSensorState
 import com.standby.clock.data.StandByPalettes
 import com.standby.clock.data.StandByPreferences
+import com.standby.clock.data.WeatherConditionKind
+import com.standby.clock.data.WeatherState
 import com.standby.clock.data.WidgetType
+import com.standby.clock.engine.NowPlayingState
 import com.standby.clock.ui.InteractiveToolsState
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -65,6 +83,9 @@ fun WidgetsModeScreen(
     preferences: StandByPreferences,
     sensors: DeviceSensorState,
     tools: InteractiveToolsState,
+    weather: WeatherState,
+    nowPlaying: NowPlayingState,
+    isNotificationAccessConnected: Boolean,
     isNightMode: Boolean,
     now: LocalDateTime,
     onToggleTimer: () -> Unit,
@@ -72,6 +93,9 @@ fun WidgetsModeScreen(
     onAdjustTimerMinutes: (Int) -> Unit,
     onToggleStopwatch: () -> Unit,
     onResetStopwatch: () -> Unit,
+    onToggleMediaPlayPause: () -> Unit,
+    onSkipMediaNext: () -> Unit,
+    onSkipMediaPrevious: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = if (isNightMode) StandByPalettes.NightRed else preferences.accentPalette
@@ -90,6 +114,9 @@ fun WidgetsModeScreen(
             preferences = preferences,
             sensors = sensors,
             tools = tools,
+            weather = weather,
+            nowPlaying = nowPlaying,
+            isNotificationAccessConnected = isNotificationAccessConnected,
             isNightMode = isNightMode,
             now = now,
             onToggleTimer = onToggleTimer,
@@ -97,6 +124,9 @@ fun WidgetsModeScreen(
             onAdjustTimerMinutes = onAdjustTimerMinutes,
             onToggleStopwatch = onToggleStopwatch,
             onResetStopwatch = onResetStopwatch,
+            onToggleMediaPlayPause = onToggleMediaPlayPause,
+            onSkipMediaNext = onSkipMediaNext,
+            onSkipMediaPrevious = onSkipMediaPrevious,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -109,6 +139,9 @@ fun WidgetsModeScreen(
             preferences = preferences,
             sensors = sensors,
             tools = tools,
+            weather = weather,
+            nowPlaying = nowPlaying,
+            isNotificationAccessConnected = isNotificationAccessConnected,
             isNightMode = isNightMode,
             now = now,
             onToggleTimer = onToggleTimer,
@@ -116,6 +149,9 @@ fun WidgetsModeScreen(
             onAdjustTimerMinutes = onAdjustTimerMinutes,
             onToggleStopwatch = onToggleStopwatch,
             onResetStopwatch = onResetStopwatch,
+            onToggleMediaPlayPause = onToggleMediaPlayPause,
+            onSkipMediaNext = onSkipMediaNext,
+            onSkipMediaPrevious = onSkipMediaPrevious,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
@@ -131,6 +167,9 @@ private fun SmartWidgetStack(
     preferences: StandByPreferences,
     sensors: DeviceSensorState,
     tools: InteractiveToolsState,
+    weather: WeatherState,
+    nowPlaying: NowPlayingState,
+    isNotificationAccessConnected: Boolean,
     isNightMode: Boolean,
     now: LocalDateTime,
     onToggleTimer: () -> Unit,
@@ -138,9 +177,13 @@ private fun SmartWidgetStack(
     onAdjustTimerMinutes: (Int) -> Unit,
     onToggleStopwatch: () -> Unit,
     onResetStopwatch: () -> Unit,
+    onToggleMediaPlayPause: () -> Unit,
+    onSkipMediaNext: () -> Unit,
+    onSkipMediaPrevious: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pagerState = rememberPagerState { widgets.size }
+    val safeWidgets = widgets.ifEmpty { listOf(WidgetType.ANALOG_CLOCK) }
+    val pagerState = rememberPagerState { safeWidgets.size }
 
     Row(
         modifier = modifier,
@@ -149,7 +192,7 @@ private fun SmartWidgetStack(
     ) {
         if (indicatorOnStart) {
             StackIndicatorDots(
-                count = widgets.size,
+                count = safeWidgets.size,
                 current = pagerState.currentPage,
                 accent = palette.primary,
                 isNightMode = isNightMode
@@ -163,7 +206,7 @@ private fun SmartWidgetStack(
                 .weight(1f)
                 .fillMaxHeight()
         ) { page ->
-            val widgetType = widgets[page]
+            val widgetType = safeWidgets[page.coerceIn(0, safeWidgets.lastIndex)]
             WidgetGlassCard(isNightMode = isNightMode, palette = palette) {
                 when (widgetType) {
                     WidgetType.ANALOG_CLOCK -> AnalogClockWidget(
@@ -177,6 +220,20 @@ private fun SmartWidgetStack(
                         palette = palette,
                         use24Hour = preferences.use24HourFormat,
                         showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode
+                    )
+                    WidgetType.NOW_PLAYING -> NowPlayingWidget(
+                        nowPlaying = nowPlaying,
+                        isListenerConnected = isNotificationAccessConnected,
+                        palette = palette,
+                        isNightMode = isNightMode,
+                        onTogglePlayPause = onToggleMediaPlayPause,
+                        onSkipNext = onSkipMediaNext,
+                        onSkipPrevious = onSkipMediaPrevious
+                    )
+                    WidgetType.WEATHER -> WeatherWidget(
+                        weather = weather,
+                        palette = palette,
                         isNightMode = isNightMode
                     )
                     WidgetType.CALENDAR -> CalendarWidget(
@@ -210,7 +267,7 @@ private fun SmartWidgetStack(
 
         if (!indicatorOnStart) {
             StackIndicatorDots(
-                count = widgets.size,
+                count = safeWidgets.size,
                 current = pagerState.currentPage,
                 accent = palette.primary,
                 isNightMode = isNightMode
@@ -869,6 +926,239 @@ private fun StopwatchWidget(
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = "Zerar", modifier = Modifier.size(20.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingWidget(
+    nowPlaying: NowPlayingState,
+    isListenerConnected: Boolean,
+    palette: AccentPalette,
+    isNightMode: Boolean,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val fg = if (isNightMode) palette.primary else Color(0xFFF5F5F7)
+    val muted = if (isNightMode) palette.secondary else Color(0xFF98989F)
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        // Top header: Album art + Track info
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            val artBitmap = remember(nowPlaying.albumArt) {
+                nowPlaying.albumArt?.asImageBitmap()
+            }
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.primary.copy(alpha = 0.16f))
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (artBitmap != null && !isNightMode) {
+                    Image(
+                        bitmap = artBitmap,
+                        contentDescription = "Capa do álbum",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (nowPlaying.isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = palette.primary,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = when {
+                        nowPlaying.hasActiveSession -> nowPlaying.appName.ifBlank { "TOCANDO AGORA" }.uppercase()
+                        isListenerConnected -> "MÚSICA AO VIVO"
+                        else -> "ACESSO PENDENTE"
+                    },
+                    color = palette.primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.2.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = when {
+                        nowPlaying.hasActiveSession -> nowPlaying.title
+                        isListenerConnected -> "Nada tocando"
+                        else -> "Ative Música e Alertas"
+                    },
+                    color = fg,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 20.sp
+                )
+                Text(
+                    text = when {
+                        nowPlaying.hasActiveSession -> nowPlaying.artist.ifBlank { "Controle ativo" }
+                        isListenerConnected -> "Abra Spotify ou YouTube Music"
+                        else -> "Configure no painel do StandBy"
+                    },
+                    color = muted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Playback Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MiniRoundAction(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSkipPrevious()
+                },
+                bg = Color.White.copy(alpha = 0.08f),
+                contentColor = fg,
+                sizeDp = 42
+            ) {
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", modifier = Modifier.size(22.dp))
+            }
+
+            MiniRoundAction(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onTogglePlayPause()
+                },
+                bg = palette.primary,
+                contentColor = Color.Black,
+                sizeDp = 52
+            ) {
+                Icon(
+                    imageVector = if (nowPlaying.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = "Play/Pause",
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            MiniRoundAction(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSkipNext()
+                },
+                bg = Color.White.copy(alpha = 0.08f),
+                contentColor = fg,
+                sizeDp = 42
+            ) {
+                Icon(Icons.Rounded.SkipNext, contentDescription = "Próxima", modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeatherWidget(
+    weather: WeatherState,
+    palette: AccentPalette,
+    isNightMode: Boolean
+) {
+    val fg = if (isNightMode) palette.primary else Color(0xFFF5F5F7)
+    val muted = if (isNightMode) palette.secondary else Color(0xFF98989F)
+    val weatherIcon = when (weather.kind) {
+        WeatherConditionKind.CLEAR_DAY -> Icons.Rounded.WbSunny
+        WeatherConditionKind.CLEAR_NIGHT -> Icons.Rounded.NightsStay
+        WeatherConditionKind.PARTLY_CLOUDY -> Icons.Rounded.WbCloudy
+        WeatherConditionKind.CLOUDY, WeatherConditionKind.FOG -> Icons.Rounded.Cloud
+        WeatherConditionKind.RAIN -> Icons.Rounded.WaterDrop
+        WeatherConditionKind.STORM -> Icons.Rounded.Thunderstorm
+    }
+    val iconColor = when {
+        isNightMode -> palette.primary
+        weather.kind == WeatherConditionKind.CLEAR_DAY -> Color(0xFFFFD60A)
+        weather.kind == WeatherConditionKind.RAIN -> Color(0xFF64D2FF)
+        weather.kind == WeatherConditionKind.STORM -> Color(0xFFFF9F0A)
+        else -> palette.primary
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = weather.cityName.uppercase(),
+                color = palette.primary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.2.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = weatherIcon,
+                contentDescription = weather.conditionLabel,
+                tint = iconColor,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+
+        Text(
+            text = weather.temperatureC?.let { "$it°" } ?: "--°",
+            color = fg,
+            style = TextStyle(
+                fontSize = 68.sp,
+                fontWeight = FontWeight.Light,
+                letterSpacing = (-2).sp,
+                fontFeatureSettings = "tnum"
+            )
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = weather.conditionLabel,
+                color = fg.copy(alpha = 0.92f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val rangeText = if (weather.highC != null && weather.lowC != null) {
+                "Máx.: ${weather.highC}°  •  Mín.: ${weather.lowC}°"
+            } else if (weather.isLoading) {
+                "Atualizando previsão..."
+            } else {
+                "Open-Meteo ao vivo"
+            }
+            Text(
+                text = rangeText,
+                color = muted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.standby.clock.data.StandByMode
+import com.standby.clock.engine.StandByNotificationListenerService
 import com.standby.clock.ui.StandByViewModel
 import com.standby.clock.ui.dashboard.SetupDashboardScreen
 import com.standby.clock.ui.theme.StandByTheme
@@ -33,6 +34,7 @@ class MainActivity : ComponentActivity() {
     private val viewModel: StandByViewModel by viewModels()
     private val hasOverlayPermission = mutableStateOf(false)
     private val hasNotificationPermission = mutableStateOf(true)
+    private val hasNotificationAccess = mutableStateOf(false)
 
     private val photoPickerRequestNonce = mutableIntStateOf(0)
     private val returnToStandByAfterPick = mutableStateOf(false)
@@ -53,6 +55,7 @@ class MainActivity : ComponentActivity() {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val overlayGranted = hasOverlayPermission.value
             val notificationsGranted = hasNotificationPermission.value
+            val notificationAccessGranted = hasNotificationAccess.value
             val pickerNonce = photoPickerRequestNonce.intValue
             val pickingNow = isPickingPhotos.value
 
@@ -149,6 +152,7 @@ class MainActivity : ComponentActivity() {
                     uiState = state,
                     hasOverlayPermission = overlayGranted,
                     hasNotificationPermission = notificationsGranted,
+                    hasNotificationAccess = notificationAccessGranted,
                     onLaunchStandBy = { launchStandByMode(autoLaunched = false) },
                     onRequestOverlayPermission = ::openOverlayPermissionSettings,
                     onRequestNotificationPermission = {
@@ -156,6 +160,7 @@ class MainActivity : ComponentActivity() {
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
                     },
+                    onOpenNotificationAccessSettings = ::openNotificationAccessSettings,
                     onOpenBatterySettings = ::openAppInfoSettings,
                     onOpenDreamSettings = ::openSystemDreamSettings,
                     onSetBackgroundAutoTrigger = { enabled ->
@@ -171,6 +176,12 @@ class MainActivity : ComponentActivity() {
                     onSetOnlyWhenLocked = viewModel::setOnlyWhenLocked,
                     onSetAutoExit = viewModel::setAutoExitOnUnplugOrPortrait,
                     onSetRequireProppedUp = viewModel::setRequireProppedUpAngle,
+                    onSetLiveAlertsEnabled = viewModel::setLiveAlertsEnabled,
+                    onSetHideAlertContentWhenLocked = viewModel::setHideAlertContentWhenLocked,
+                    onSelectWeatherCity = viewModel::selectWeatherCity,
+                    onSearchWeatherCity = viewModel::searchAndSetWeatherCity,
+                    onToggleWidgetInStack = viewModel::toggleWidgetInStack,
+                    onMoveWidgetInStack = viewModel::moveWidgetInStack,
                     onSelectMode = viewModel::setDefaultMode,
                     onSelectClockStyle = viewModel::setClockStyle,
                     onSelectAccent = viewModel::setAccentTheme,
@@ -217,6 +228,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshPermissions() {
         hasOverlayPermission.value = Settings.canDrawOverlays(this)
+        hasNotificationAccess.value = StandByNotificationListenerService.isNotificationAccessEnabled(this)
         hasNotificationPermission.value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 this,
@@ -225,6 +237,11 @@ class MainActivity : ComponentActivity() {
         } else {
             true
         }
+    }
+
+    private fun openNotificationAccessSettings() {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        runCatching { startActivity(intent) }
     }
 
     private fun launchStandByMode(autoLaunched: Boolean = false) {

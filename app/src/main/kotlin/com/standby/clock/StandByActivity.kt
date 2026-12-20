@@ -39,6 +39,7 @@ class StandByActivity : ComponentActivity() {
     private val viewModel: StandByViewModel by viewModels()
     private val wasAutoLaunched = mutableStateOf(false)
     private val sessionRevision = mutableStateOf(0)
+    private val isDeviceLockedState = mutableStateOf(false)
     private var brightnessAnimator: ValueAnimator? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -143,6 +144,7 @@ class StandByActivity : ComponentActivity() {
                 StandByExperienceScreen(
                     uiState = state,
                     isExiting = isExiting,
+                    isDeviceLocked = isDeviceLockedState.value,
                     onSelectClockStyle = viewModel::setClockStyle,
                     onSelectAccent = viewModel::setAccentTheme,
                     onSelectMode = viewModel::setDefaultMode,
@@ -157,6 +159,10 @@ class StandByActivity : ComponentActivity() {
                     onAdjustTimerMinutes = viewModel::adjustTimerMinutes,
                     onToggleStopwatch = viewModel::toggleStopwatch,
                     onResetStopwatch = viewModel::resetStopwatch,
+                    onToggleMediaPlayPause = viewModel::toggleMediaPlayPause,
+                    onSkipMediaNext = viewModel::skipMediaNext,
+                    onSkipMediaPrevious = viewModel::skipMediaPrevious,
+                    onDismissLiveAlert = viewModel::dismissLiveAlert,
                     onPickPhotos = { requestPhotoSelectionFromStandBy() },
                     onClearPhotos = viewModel::clearPhotos,
                     onExit = triggerSmoothManualExit
@@ -176,6 +182,8 @@ class StandByActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         StandBySessionTracker.isStandByVisible = true
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        isDeviceLockedState.value = km.isKeyguardLocked
         hideSystemBars()
     }
 
