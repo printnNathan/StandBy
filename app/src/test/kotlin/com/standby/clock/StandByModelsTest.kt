@@ -1,6 +1,7 @@
 package com.standby.clock
 
 import com.standby.clock.data.ChargeType
+import com.standby.clock.data.ClockStyle
 import com.standby.clock.data.DeviceSensorState
 import com.standby.clock.data.NightModeOption
 import com.standby.clock.data.StandByPalettes
@@ -170,5 +171,12 @@ class StandByModelsTest {
         assertTrue(WidgetType.WEATHER in prefs.rightWidgetOrder)
         assertTrue(prefs.liveAlertsEnabled)
         assertTrue(prefs.hideAlertContentWhenLocked)
+    }
+
+    @Test
+    fun clockStyles_exposeAllTenDistinctFaces() {
+        assertEquals(10, ClockStyle.entries.size)
+        assertEquals(10, ClockStyle.entries.map { it.displayName }.distinct().size)
+        assertTrue(ClockStyle.entries.all { it.subtitle.isNotBlank() })
     }
 }

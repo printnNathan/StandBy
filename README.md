@@ -81,12 +81,17 @@ Este projeto nasceu como um desafio prático de **engenharia reversa de produto 
 2. **Fotos & Galeria Ambiente:**
    * Integração com o **Android Photo Picker nativo** (`PickMultipleVisualMedia`) com cópia otimizada em armazenamento privado do app e desbloqueio seguro (`requestDismissKeyguard`) quando acionado da tela bloqueada — **sem exigir permissões invasivas de galeria**, 100% aderente às diretrizes da Play Store.
    * Slideshow com *crossfade* e efeito *Ken Burns* suave + 4 artes procedurais animadas em `Canvas`.
-3. **Relógios em Tela Cheia (Swipe Vertical `↕`):**
+3. **10 Relógios em Tela Cheia (Swipe Vertical `↕`):**
    * **Float:** números orgânicos com gradiente e flutuação sutil
    * **Digital Bold:** tipografia tabular de alto contraste com barra de progresso dos segundos
    * **Analógico Studio:** mostrador desenhado em `Canvas` com 60 marcações e complicação de data
    * **Flip Retro:** cartões mecânicos com linha de dobra central e transição vertical animada
    * **Solar Glow:** halo radial luminoso minimalista
+   * **World Atlas:** mapa-múndi pontilhado em `Canvas` + fusos ao vivo de Nova York, Londres e Tóquio
+   * **Neon Outline:** números vazados com traço arquitetural e brilho ambiente
+   * **Chrono Ring:** anéis orbitais concêntricos de segundos e minutos
+   * **Editorial Serif:** tipografia serifada clássica com data por extenso
+   * **Pixel Matrix:** display LED retrô de matriz 5×7 sobre OLED puro
 
 ### 🔔 Alertas Minimalistas & Privacidade na Tela Bloqueada
 * **Live Alerts estilo iOS:** banners flutuantes discretos por 6 segundos no topo do StandBy ao receber notificações relevantes (WhatsApp, alarmes, mensagens).

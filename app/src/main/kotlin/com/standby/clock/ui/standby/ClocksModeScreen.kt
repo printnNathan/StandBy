@@ -139,6 +139,43 @@ fun ClocksModeScreen(
                     showSeconds = preferences.showSeconds,
                     isNightMode = isNightMode
                 )
+                ClockStyle.WORLD_ATLAS -> WorldAtlasClock(
+                    now = now,
+                    cityLabel = preferences.weatherCityName,
+                    palette = effectivePalette,
+                    use24Hour = preferences.use24HourFormat,
+                    showSeconds = preferences.showSeconds,
+                    isNightMode = isNightMode
+                )
+                ClockStyle.NEON_OUTLINE -> NeonOutlineClock(
+                    now = now,
+                    palette = effectivePalette,
+                    use24Hour = preferences.use24HourFormat,
+                    showSeconds = preferences.showSeconds,
+                    isNightMode = isNightMode
+                )
+                ClockStyle.CHRONO_RING -> ChronoRingClock(
+                    now = now,
+                    palette = effectivePalette,
+                    use24Hour = preferences.use24HourFormat,
+                    showSeconds = preferences.showSeconds,
+                    isNightMode = isNightMode,
+                    sensors = sensors
+                )
+                ClockStyle.EDITORIAL_SERIF -> EditorialSerifClock(
+                    now = now,
+                    palette = effectivePalette,
+                    use24Hour = preferences.use24HourFormat,
+                    showSeconds = preferences.showSeconds,
+                    isNightMode = isNightMode
+                )
+                ClockStyle.PIXEL_MATRIX -> PixelMatrixClock(
+                    now = now,
+                    palette = effectivePalette,
+                    use24Hour = preferences.use24HourFormat,
+                    showSeconds = preferences.showSeconds,
+                    isNightMode = isNightMode
+                )
             }
         }
 

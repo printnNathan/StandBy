@@ -13,7 +13,12 @@ enum class ClockStyle(val displayName: String, val subtitle: String) {
     DIGITAL_BOLD("Digital", "Tipografia bold de alto contraste"),
     ANALOG_CLASSIC("Analógico", "Mostrador clássico de precisão"),
     FLIP_RETRO("Flip", "Cartões mecânicos retro animados"),
-    SOLAR_GLOW("Solar", "Aura luminosa minimalista")
+    SOLAR_GLOW("Solar", "Aura luminosa minimalista"),
+    WORLD_ATLAS("World", "Mapa-múndi + fusos ao vivo (NY, LON, TYO)"),
+    NEON_OUTLINE("Neon", "Números vazados com contorno luminoso"),
+    CHRONO_RING("Chrono", "Anéis orbitais de segundos e minutos"),
+    EDITORIAL_SERIF("Editorial", "Serifado clássico com data por extenso"),
+    PIXEL_MATRIX("Matrix", "Display LED retrô de matriz 5×7")
 }
 
 enum class NightModeOption(val displayName: String) {
