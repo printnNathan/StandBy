@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +88,6 @@ fun WidgetsModeScreen(
     nowPlaying: NowPlayingState,
     isNotificationAccessConnected: Boolean,
     isNightMode: Boolean,
-    now: LocalDateTime,
     onToggleTimer: () -> Unit,
     onResetTimer: () -> Unit,
     onAdjustTimerMinutes: (Int) -> Unit,
@@ -118,7 +118,6 @@ fun WidgetsModeScreen(
             nowPlaying = nowPlaying,
             isNotificationAccessConnected = isNotificationAccessConnected,
             isNightMode = isNightMode,
-            now = now,
             onToggleTimer = onToggleTimer,
             onResetTimer = onResetTimer,
             onAdjustTimerMinutes = onAdjustTimerMinutes,
@@ -143,7 +142,6 @@ fun WidgetsModeScreen(
             nowPlaying = nowPlaying,
             isNotificationAccessConnected = isNotificationAccessConnected,
             isNightMode = isNightMode,
-            now = now,
             onToggleTimer = onToggleTimer,
             onResetTimer = onResetTimer,
             onAdjustTimerMinutes = onAdjustTimerMinutes,
@@ -171,7 +169,6 @@ private fun SmartWidgetStack(
     nowPlaying: NowPlayingState,
     isNotificationAccessConnected: Boolean,
     isNightMode: Boolean,
-    now: LocalDateTime,
     onToggleTimer: () -> Unit,
     onResetTimer: () -> Unit,
     onAdjustTimerMinutes: (Int) -> Unit,
@@ -209,19 +206,25 @@ private fun SmartWidgetStack(
             val widgetType = safeWidgets[page.coerceIn(0, safeWidgets.lastIndex)]
             WidgetGlassCard(isNightMode = isNightMode, palette = palette) {
                 when (widgetType) {
-                    WidgetType.ANALOG_CLOCK -> AnalogClockWidget(
-                        now = now,
-                        palette = palette,
-                        showSeconds = preferences.showSeconds,
-                        isNightMode = isNightMode
-                    )
-                    WidgetType.DIGITAL_CLOCK -> DigitalClockWidget(
-                        now = now,
-                        palette = palette,
-                        use24Hour = preferences.use24HourFormat,
-                        showSeconds = preferences.showSeconds,
-                        isNightMode = isNightMode
-                    )
+                    WidgetType.ANALOG_CLOCK -> {
+                        val now by rememberSmoothClockDateTime(smooth = preferences.showSeconds)
+                        AnalogClockWidget(
+                            now = now,
+                            palette = palette,
+                            showSeconds = preferences.showSeconds,
+                            isNightMode = isNightMode
+                        )
+                    }
+                    WidgetType.DIGITAL_CLOCK -> {
+                        val now by rememberSecondTickDateTime()
+                        DigitalClockWidget(
+                            now = now,
+                            palette = palette,
+                            use24Hour = preferences.use24HourFormat,
+                            showSeconds = preferences.showSeconds,
+                            isNightMode = isNightMode
+                        )
+                    }
                     WidgetType.NOW_PLAYING -> NowPlayingWidget(
                         nowPlaying = nowPlaying,
                         isListenerConnected = isNotificationAccessConnected,
@@ -236,11 +239,14 @@ private fun SmartWidgetStack(
                         palette = palette,
                         isNightMode = isNightMode
                     )
-                    WidgetType.CALENDAR -> CalendarWidget(
-                        now = now,
-                        palette = palette,
-                        isNightMode = isNightMode
-                    )
+                    WidgetType.CALENDAR -> {
+                        val now by rememberSecondTickDateTime()
+                        CalendarWidget(
+                            now = now,
+                            palette = palette,
+                            isNightMode = isNightMode
+                        )
+                    }
                     WidgetType.BATTERY -> BatteryWidget(
                         sensors = sensors,
                         palette = palette,

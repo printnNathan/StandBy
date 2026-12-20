@@ -35,19 +35,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.acos
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * Always-ready background monitor that replicates iPhone StandBy auto-activation:
  * - Zero sensor usage while unplugged (saves battery).
- * - The instant power is connected, monitors orientation even when locked / screen off.
- * - Clean hysteresis + synchronized reset with StandByActivity so horizontal ↔ vertical
- *   works reliably every single time.
- * - Passes the exact landscape side (LANDSCAPE vs REVERSE_LANDSCAPE) so StandBy opens
- *   immediately horizontal without a vertical flash.
+ * - Uses OrientationClassifier so a flat phone on a table never triggers (BUG-02).
+ * - Per-hold launch latch ensures pressing Power / Home / Recents never relaunches in a loop
+ *   (BUG-01, BUG-06) until the phone returns to portrait or is unplugged.
+ * - Renews the charging partial wake lock across overnight 8h+ sessions (BUG-05).
  */
 class StandByMonitorService : Service(), SensorEventListener {
 
@@ -61,14 +56,18 @@ class StandByMonitorService : Service(), SensorEventListener {
     private var currentPrefs: StandByPreferences = StandByPreferences()
     private var isCharging: Boolean = false
     private var isSensorRegistered: Boolean = false
+    private var hasOrientationSensor: Boolean = true
+    private var naturallyLandscapeDevice: Boolean = false
     private var chargingPartialWakeLock: PowerManager.WakeLock? = null
 
+    private var initializedFilter = false
     private var smoothX = 0f
     private var smoothY = 9.8f
     private var smoothZ = 0f
 
     private var triggerDebounceJob: Job? = null
     private var isInValidTriggerPosition: Boolean = false
+    private var hasLaunchedForCurrentHold: Boolean = false
     private var detectedLandscapeOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 
     private val powerReceiver = object : BroadcastReceiver() {
@@ -85,8 +84,17 @@ class StandByMonitorService : Service(), SensorEventListener {
                     updateChargingState(charging)
                 }
                 Intent.ACTION_SCREEN_OFF -> {
-                    StandBySessionTracker.resetDismissLatch()
-                    if (isCharging && isInValidTriggerPosition && !StandBySessionTracker.isStandByVisible) {
+                    // BUG-01 fix: if StandBy was already open/launched in this landscape hold,
+                    // user pressed Power to turn the screen off -> stay off until moved to portrait/unplugged!
+                    if (hasLaunchedForCurrentHold || StandBySessionTracker.isStandByVisible) {
+                        StandBySessionTracker.onManuallyDismissed()
+                        triggerDebounceJob?.cancel()
+                    } else if (
+                        isCharging &&
+                        isInValidTriggerPosition &&
+                        !StandBySessionTracker.dismissedWhileChargingLandscape
+                    ) {
+                        // User locked the phone while already charging sideways (StandBy hadn't opened yet)
                         scheduleStandByLaunch()
                     }
                 }
@@ -100,6 +108,7 @@ class StandByMonitorService : Service(), SensorEventListener {
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         preferencesRepository = StandByPreferencesRepository(applicationContext)
+        naturallyLandscapeDevice = OrientationClassifier.isNaturallyLandscapeDevice(applicationContext)
 
         ensureNotificationChannel()
         startForegroundSafely()
@@ -109,6 +118,8 @@ class StandByMonitorService : Service(), SensorEventListener {
         StandBySessionTracker.registerPortraitResetListener {
             triggerDebounceJob?.cancel()
             isInValidTriggerPosition = false
+            hasLaunchedForCurrentHold = false
+            initializedFilter = false
             smoothX = 0f
             smoothY = 9.8f
             smoothZ = 0f
@@ -162,15 +173,23 @@ class StandByMonitorService : Service(), SensorEventListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun updateChargingState(charging: Boolean) {
-        if (isCharging == charging && (charging == isSensorRegistered)) return
-        isCharging = charging
-
         if (charging) {
-            acquireChargingWakeLock()
-            registerOrientationSensor()
+            isCharging = true
+            // BUG-05 fix: always renew wake lock if expired during overnight (>8h) charging
+            if (chargingPartialWakeLock?.isHeld != true) {
+                acquireChargingWakeLock()
+            }
+            // BUG-09 fix: only attempt registration if device actually has an orientation sensor
+            if (!isSensorRegistered && hasOrientationSensor) {
+                registerOrientationSensor()
+            }
         } else {
+            if (!isCharging && !isSensorRegistered && chargingPartialWakeLock == null) return
+            isCharging = false
             triggerDebounceJob?.cancel()
             isInValidTriggerPosition = false
+            hasLaunchedForCurrentHold = false
+            initializedFilter = false
             StandBySessionTracker.resetDismissLatch()
             unregisterOrientationSensor()
             releaseChargingWakeLock()
@@ -179,13 +198,19 @@ class StandByMonitorService : Service(), SensorEventListener {
 
     private fun registerOrientationSensor() {
         if (isSensorRegistered) return
-        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY, true)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            ?: return
+        if (sensor == null) {
+            hasOrientationSensor = false
+            return
+        }
         isSensorRegistered = sensorManager.registerListener(
             this,
             sensor,
-            SensorManager.SENSOR_DELAY_UI
+            SensorManager.SENSOR_DELAY_NORMAL,
+            250_000 // 250ms batching latency to reduce CPU wakeups (PERF-04)
         )
     }
 
@@ -217,41 +242,42 @@ class StandByMonitorService : Service(), SensorEventListener {
         if (!isCharging || !currentPrefs.backgroundAutoTriggerEnabled) return
 
         val alpha = 0.40f
-        smoothX = smoothX + alpha * (event.values[0] - smoothX)
-        smoothY = smoothY + alpha * (event.values[1] - smoothY)
-        smoothZ = smoothZ + alpha * (event.values[2] - smoothZ)
-
-        val magnitude = sqrt(smoothX * smoothX + smoothY * smoothY + smoothZ * smoothZ)
-            .coerceAtLeast(0.01f)
-        val cosFromFlat = (abs(smoothZ) / magnitude).coerceIn(0f, 1f)
-        val uprightAngle = (90.0 - Math.toDegrees(acos(cosFromFlat.toDouble()))).roundToInt().coerceIn(0, 90)
-
-        // Hysteresis prevents jitter between landscape & portrait
-        val isLandscapeNow = if (isInValidTriggerPosition) {
-            abs(smoothX) > abs(smoothY) * 0.95f
+        if (!initializedFilter) {
+            smoothX = event.values[0]
+            smoothY = event.values[1]
+            smoothZ = event.values[2]
+            initializedFilter = true
         } else {
-            abs(smoothX) > abs(smoothY) * 1.25f
+            smoothX += alpha * (event.values[0] - smoothX)
+            smoothY += alpha * (event.values[1] - smoothY)
+            smoothZ += alpha * (event.values[2] - smoothZ)
         }
 
-        val isClearlyPortrait = abs(smoothY) > abs(smoothX) * 1.15f
-        val isProppedUp = uprightAngle >= 25
-        val positionValid = isLandscapeNow && (!currentPrefs.requireProppedUpAngle || isProppedUp)
+        val classification = OrientationClassifier.classify(
+            x = smoothX,
+            y = smoothY,
+            z = smoothZ,
+            wasLandscape = isInValidTriggerPosition,
+            isNaturallyLandscapeDevice = naturallyLandscapeDevice
+        )
 
-        if (isLandscapeNow) {
-            detectedLandscapeOrientation = if (smoothX >= 0f) {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-            }
+        val positionValid = classification.isLandscape &&
+            (!currentPrefs.requireProppedUpAngle || classification.isProppedUp)
+
+        if (classification.isLandscape) {
+            detectedLandscapeOrientation = classification.preferredLandscapeOrientation
         }
 
         if (positionValid) {
-            val shouldSchedule = !isInValidTriggerPosition ||
-                (!StandBySessionTracker.isStandByVisible &&
-                    !StandBySessionTracker.dismissedWhileChargingLandscape &&
-                    triggerDebounceJob?.isActive != true)
+            val enteredFreshly = !isInValidTriggerPosition
             isInValidTriggerPosition = true
-            if (shouldSchedule) {
+            // BUG-01 / BUG-01b / BUG-06 fix: never relaunch once already launched in this hold
+            if (
+                enteredFreshly &&
+                !hasLaunchedForCurrentHold &&
+                !StandBySessionTracker.isStandByVisible &&
+                !StandBySessionTracker.dismissedWhileChargingLandscape
+            ) {
                 scheduleStandByLaunch()
             }
         } else {
@@ -259,7 +285,9 @@ class StandByMonitorService : Service(), SensorEventListener {
                 isInValidTriggerPosition = false
                 triggerDebounceJob?.cancel()
             }
-            if (isClearlyPortrait) {
+            // Re-arm once rotated back to portrait or laid flat
+            if (classification.isClearlyPortrait || classification.tiltAngleDegrees < 18) {
+                hasLaunchedForCurrentHold = false
                 StandBySessionTracker.resetDismissLatch()
             }
         }
@@ -272,7 +300,9 @@ class StandByMonitorService : Service(), SensorEventListener {
         triggerDebounceJob = serviceScope.launch {
             delay(800L)
             if (!isCharging || !isInValidTriggerPosition) return@launch
+            if (hasLaunchedForCurrentHold) return@launch
             if (StandBySessionTracker.isStandByVisible) return@launch
+            if (StandBySessionTracker.isMainAppForeground) return@launch
             if (StandBySessionTracker.dismissedWhileChargingLandscape) return@launch
 
             val isLockedOrScreenOff = keyguardManager.isKeyguardLocked || !powerManager.isInteractive
@@ -284,6 +314,7 @@ class StandByMonitorService : Service(), SensorEventListener {
                 return@launch
             }
 
+            hasLaunchedForCurrentHold = true
             wakeAndLaunchStandBy()
         }
     }
@@ -347,7 +378,7 @@ class StandByMonitorService : Service(), SensorEventListener {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_standby)
             .setContentTitle("StandBy pronto")
             .setContentText("Conecte o carregador e vire o celular na horizontal.")
             .setPriority(NotificationCompat.PRIORITY_MIN)

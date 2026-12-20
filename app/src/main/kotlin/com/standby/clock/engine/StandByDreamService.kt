@@ -1,5 +1,7 @@
 package com.standby.clock.engine
 
+import android.app.KeyguardManager
+import android.content.Context
 import android.service.dreams.DreamService
 import android.view.WindowManager
 import androidx.compose.runtime.LaunchedEffect
@@ -84,8 +86,12 @@ class StandByDreamService : DreamService(), LifecycleOwner, SavedStateRegistryOw
                 }
 
                 StandByTheme(darkTheme = true) {
+                    val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                     StandByExperienceScreen(
                         uiState = state,
+                        isDeviceLocked = km?.isKeyguardLocked == true,
+                        isDeviceSecure = km?.isDeviceSecure == true,
+                        allowImmediatePortraitFallback = true,
                         onSelectClockStyle = viewModel::setClockStyle,
                         onSelectAccent = viewModel::setAccentTheme,
                         onSelectMode = viewModel::setDefaultMode,

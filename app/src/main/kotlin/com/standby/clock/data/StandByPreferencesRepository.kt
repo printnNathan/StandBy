@@ -37,6 +37,7 @@ class StandByPreferencesRepository(private val context: Context) {
         val REQUIRE_PROPPED_UP = booleanPreferencesKey("require_propped_up")
         val LIVE_ALERTS_ENABLED = booleanPreferencesKey("live_alerts_enabled")
         val HIDE_ALERT_CONTENT_LOCKED = booleanPreferencesKey("hide_alert_content_locked")
+        val SHOW_PHOTOS_WHEN_LOCKED = booleanPreferencesKey("show_photos_when_locked")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
@@ -72,6 +73,7 @@ class StandByPreferencesRepository(private val context: Context) {
             requireProppedUpAngle = prefs[Keys.REQUIRE_PROPPED_UP] ?: defaults.requireProppedUpAngle,
             liveAlertsEnabled = prefs[Keys.LIVE_ALERTS_ENABLED] ?: defaults.liveAlertsEnabled,
             hideAlertContentWhenLocked = prefs[Keys.HIDE_ALERT_CONTENT_LOCKED] ?: defaults.hideAlertContentWhenLocked,
+            showPhotosWhenLocked = prefs[Keys.SHOW_PHOTOS_WHEN_LOCKED] ?: defaults.showPhotosWhenLocked,
             weatherCityName = prefs[Keys.WEATHER_CITY] ?: defaults.weatherCityName,
             weatherLat = prefs[Keys.WEATHER_LAT] ?: defaults.weatherLat,
             weatherLon = prefs[Keys.WEATHER_LON] ?: defaults.weatherLon,
@@ -152,6 +154,10 @@ class StandByPreferencesRepository(private val context: Context) {
 
     suspend fun setHideAlertContentWhenLocked(enabled: Boolean) {
         context.standByDataStore.edit { it[Keys.HIDE_ALERT_CONTENT_LOCKED] = enabled }
+    }
+
+    suspend fun setShowPhotosWhenLocked(enabled: Boolean) {
+        context.standByDataStore.edit { it[Keys.SHOW_PHOTOS_WHEN_LOCKED] = enabled }
     }
 
     suspend fun setWeatherLocation(cityName: String, lat: Double, lon: Double) {

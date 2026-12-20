@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -110,15 +111,18 @@ private val BuiltInAmbientArts = listOf(
 fun PhotosModeScreen(
     preferences: StandByPreferences,
     isNightMode: Boolean,
-    now: LocalDateTime,
+    isPhotosProtectedByLock: Boolean = false,
     onSelectAmbientWallpaper: (Int) -> Unit,
     onSetPhotoFraming: (String, PhotoFraming) -> Unit,
     onFramingModeChanged: (Boolean) -> Unit,
+    onRequestUnlock: ((() -> Unit) -> Unit)? = null,
     onPickPhotos: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val palette = if (isNightMode) StandByPalettes.NightRed else preferences.accentPalette
     val hasCustomPhotos = preferences.photoUris.isNotEmpty()
+    // SEC-01: never load private photoUris into AsyncImage when locked & secure unless user enabled it
+    val showUserPhotos = hasCustomPhotos && !isPhotosProtectedByLock
 
     var currentPhotoIndex by remember(preferences.photoUris) { mutableIntStateOf(0) }
     var currentArtIndex by remember(preferences.ambientWallpaperIndex) {
@@ -131,15 +135,15 @@ fun PhotosModeScreen(
         onFramingModeChanged(isFramingMode)
     }
 
-    // Exit framing mode cleanly if photos are cleared
-    LaunchedEffect(hasCustomPhotos) {
-        if (!hasCustomPhotos && isFramingMode) {
+    // Exit framing mode cleanly if photos are cleared or locked
+    LaunchedEffect(showUserPhotos) {
+        if (!showUserPhotos && isFramingMode) {
             isFramingMode = false
         }
     }
 
-    val safeIndex = if (hasCustomPhotos) currentPhotoIndex.coerceIn(0, preferences.photoUris.lastIndex) else 0
-    val currentUri = if (hasCustomPhotos) preferences.photoUris[safeIndex] else null
+    val safeIndex = if (showUserPhotos) currentPhotoIndex.coerceIn(0, preferences.photoUris.lastIndex) else 0
+    val currentUri = if (showUserPhotos) preferences.photoUris[safeIndex] else null
     val savedFraming = currentUri?.let { preferences.photoFraming[it] } ?: PhotoFraming()
 
     var draftBiasX by remember(currentUri, savedFraming) { mutableFloatStateOf(savedFraming.biasX) }
@@ -147,8 +151,8 @@ fun PhotosModeScreen(
     var draftZoom by remember(currentUri, savedFraming) { mutableFloatStateOf(savedFraming.zoom) }
 
     // Auto-advance slideshow every 12 seconds (paused while user is adjusting photo framing!)
-    LaunchedEffect(preferences.photoUris, isFramingMode) {
-        if (preferences.photoUris.size > 1 && !isFramingMode) {
+    LaunchedEffect(preferences.photoUris, isFramingMode, showUserPhotos) {
+        if (showUserPhotos && preferences.photoUris.size > 1 && !isFramingMode) {
             while (true) {
                 delay(12_000L)
                 currentPhotoIndex = (currentPhotoIndex + 1) % preferences.photoUris.size
@@ -156,9 +160,9 @@ fun PhotosModeScreen(
         }
     }
 
-    // Subtle Ken Burns breathing zoom (paused during manual framing)
+    // Subtle Ken Burns breathing zoom (read inside draw/graphicsLayer — PERF-03)
     val infinite = rememberInfiniteTransition(label = "ken_burns")
-    val kenBurnsScale by infinite.animateFloat(
+    val kenBurnsScaleState = infinite.animateFloat(
         initialValue = 1.0f,
         targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
@@ -169,18 +173,16 @@ fun PhotosModeScreen(
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (hasCustomPhotos && currentUri != null) {
+        if (showUserPhotos && currentUri != null) {
             val activeBiasX = if (isFramingMode) draftBiasX else savedFraming.biasX
             val activeBiasY = if (isFramingMode) draftBiasY else savedFraming.biasY
             val activeZoom = if (isFramingMode) draftZoom else savedFraming.zoom
-            val effectiveScale = activeZoom * if (isFramingMode) 1f else kenBurnsScale
 
             val gestureModifier = if (isFramingMode) {
                 Modifier.pointerInput(currentUri) {
                     detectTransformGestures { _, pan, zoomChange, _ ->
                         val nextZoom = (draftZoom * zoomChange).coerceIn(1f, 2.5f)
                         draftZoom = nextZoom
-                        // Dragging right moves focus left (natural direct-manipulation feel)
                         val sensitivityX = 2.4f / size.width.coerceAtLeast(1)
                         val sensitivityY = 2.4f / size.height.coerceAtLeast(1)
                         draftBiasX = (draftBiasX - pan.x * sensitivityX).coerceIn(-1f, 1f)
@@ -215,9 +217,9 @@ fun PhotosModeScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            val effectiveScale = activeZoom * if (isFramingMode) 1f else kenBurnsScaleState.value
                             scaleX = effectiveScale
                             scaleY = effectiveScale
-                            // Extra subtle pan offset when zoomed in so even horizontal photos can shift smoothly
                             translationX = -f.biasX * size.width * ((effectiveScale - 1f) * 0.35f)
                             translationY = -f.biasY * size.height * ((effectiveScale - 1f) * 0.35f)
                             alpha = if (isNightMode) 0.35f else 1f
@@ -237,7 +239,7 @@ fun PhotosModeScreen(
             AmbientProceduralCanvas(
                 art = art,
                 isNightMode = isNightMode,
-                scale = kenBurnsScale
+                scaleProvider = { kenBurnsScaleState.value }
             )
         }
 
@@ -256,30 +258,15 @@ fun PhotosModeScreen(
                 )
         )
 
-        // Floating iOS-style minimalist clock in top-right corner
-        Column(
+        // Floating iOS-style minimalist clock in top-right corner (reads time locally — PERF-01)
+        PhotosCornerClock(
+            use24Hour = preferences.use24HourFormat,
+            palette = palette,
+            isNightMode = isNightMode,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 28.dp, end = 34.dp),
-            horizontalAlignment = Alignment.End
-        ) {
-            Text(
-                text = "${now.formatHours(preferences.use24HourFormat)}:${now.formatMinutes()}",
-                color = if (isNightMode) palette.primary else Color.White,
-                style = TextStyle(
-                    fontSize = 68.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-2).sp,
-                    fontFeatureSettings = "tnum"
-                )
-            )
-            Text(
-                text = now.formatShortDatePt(),
-                color = if (isNightMode) palette.secondary else Color.White.copy(alpha = 0.85f),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
+                .padding(top = 28.dp, end = 34.dp)
+        )
 
         // Subtle Framing Guide Hint at Top-Left when Framing Mode is active
         AnimatedVisibility(
@@ -407,7 +394,7 @@ fun PhotosModeScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (hasCustomPhotos) {
+                if (showUserPhotos) {
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -425,7 +412,6 @@ fun PhotosModeScreen(
                         )
                     }
 
-                    // Frame / Reposition button!
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -444,6 +430,30 @@ fun PhotosModeScreen(
                         )
                         Text(
                             text = "Posição",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else if (hasCustomPhotos && isPhotosProtectedByLock) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .border(1.dp, palette.primary.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .clickable { onRequestUnlock?.invoke {} }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Desbloquear fotos",
+                            tint = palette.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Fotos protegidas • Desbloqueie para ver",
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -471,7 +481,7 @@ fun PhotosModeScreen(
                     }
                 }
 
-                if (onPickPhotos != null) {
+                if (onPickPhotos != null && !isPhotosProtectedByLock) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -525,10 +535,41 @@ private fun FramingPresetPill(
 }
 
 @Composable
+private fun PhotosCornerClock(
+    use24Hour: Boolean,
+    palette: com.standby.clock.data.AccentPalette,
+    isNightMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val now by rememberSecondTickDateTime()
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.End
+    ) {
+        Text(
+            text = "${now.formatHours(use24Hour)}:${now.formatMinutes()}",
+            color = if (isNightMode) palette.primary else Color.White,
+            style = TextStyle(
+                fontSize = 68.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-2).sp,
+                fontFeatureSettings = "tnum"
+            )
+        )
+        Text(
+            text = now.formatShortDatePt(),
+            color = if (isNightMode) palette.secondary else Color.White.copy(alpha = 0.85f),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
 private fun AmbientProceduralCanvas(
     art: AmbientArt,
     isNightMode: Boolean,
-    scale: Float
+    scaleProvider: () -> Float
 ) {
     val start = if (isNightMode) Color(0xFF090000) else art.baseStart
     val end = if (isNightMode) Color(0xFF160202) else art.baseEnd
@@ -536,6 +577,7 @@ private fun AmbientProceduralCanvas(
     val orb2 = if (isNightMode) Color(0xFF550808) else art.orbTwo
 
     Canvas(modifier = Modifier.fillMaxSize()) {
+        val scale = scaleProvider()
         drawRect(
             brush = Brush.linearGradient(
                 colors = listOf(start, end),

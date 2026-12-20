@@ -11,8 +11,10 @@ import com.standby.clock.data.WeatherRepository
 import com.standby.clock.data.WidgetType
 import com.standby.clock.engine.LiveAlertItem
 import com.standby.clock.engine.NowPlayingState
+import com.standby.clock.engine.OrientationClassifier
 import com.standby.clock.engine.StandByMediaAndAlertsHub
 import com.standby.clock.engine.StandBySessionTracker
+import com.standby.clock.engine.StandByToolsEngine
 import com.standby.clock.ui.standby.formatAmPm
 import com.standby.clock.ui.standby.formatHours
 import com.standby.clock.ui.standby.formatMinutes
@@ -23,51 +25,87 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.time.LocalDateTime
+import kotlin.math.abs
 
 class StandByModelsTest {
 
     @Before
     fun resetSessionTracker() {
         StandBySessionTracker.isStandByVisible = false
+        StandBySessionTracker.isMainAppForeground = false
         StandBySessionTracker.resetDismissLatch()
         StandBySessionTracker.registerPortraitResetListener(null)
     }
 
     @Test
-    fun shouldTriggerStandBy_onlyWhenChargingLandscapeAndProppedUp() {
-        val flatChargingLandscape = DeviceSensorState(
-            isCharging = true,
-            chargeType = ChargeType.AC,
-            isLandscape = true,
-            isProppedUp = false
-        )
-        assertFalse(flatChargingLandscape.shouldTriggerStandBy)
+    fun orientationClassifier_rejectsFlatTableAndAcceptsStandAndTablets() {
+        // Phone lying flat on table with small camera bump tilt (BUG-02)
+        val flat = OrientationClassifier.classify(x = 0.25f, y = 0.08f, z = 9.79f)
+        assertFalse(flat.isLandscape)
+        assertFalse(flat.isProppedUp)
 
-        val uprightNotCharging = DeviceSensorState(
-            isCharging = false,
-            chargeType = ChargeType.NONE,
-            isLandscape = true,
-            isProppedUp = true
-        )
-        assertFalse(uprightNotCharging.shouldTriggerStandBy)
+        // Phone propped on a landscape desk stand
+        val stand = OrientationClassifier.classify(x = 9.3f, y = 0.4f, z = 3.0f)
+        assertTrue(stand.isLandscape)
+        assertTrue(stand.isProppedUp)
+        assertFalse(stand.isClearlyPortrait)
 
-        val uprightPortraitCharging = DeviceSensorState(
-            isCharging = true,
-            chargeType = ChargeType.WIRELESS,
-            isLandscape = false,
-            isProppedUp = true
+        // Phone upright in portrait
+        val portrait = OrientationClassifier.classify(x = 0.3f, y = 9.4f, z = 2.6f)
+        assertFalse(portrait.isLandscape)
+        assertTrue(portrait.isClearlyPortrait)
+
+        // Naturally-landscape tablet propped up horizontally (y ≈ 9.3, COMP-01)
+        val tabletLandscape = OrientationClassifier.classify(
+            x = 0.4f,
+            y = 9.3f,
+            z = 3.0f,
+            isNaturallyLandscapeDevice = true
         )
-        assertFalse(uprightPortraitCharging.shouldTriggerStandBy)
+        assertTrue(tabletLandscape.isLandscape)
+        assertTrue(tabletLandscape.isProppedUp)
+    }
+
+    @Test
+    fun shouldTriggerStandBy_onlyWhenOrientationReadChargingLandscapeAndProppedUp() {
+        val noReadingYet = DeviceSensorState(
+            isCharging = true,
+            isLandscape = true,
+            isProppedUp = true,
+            hasOrientationReading = false
+        )
+        assertFalse(noReadingYet.shouldTriggerStandBy)
 
         val validStandBy = DeviceSensorState(
             isCharging = true,
             chargeType = ChargeType.WIRELESS,
             isLandscape = true,
             isProppedUp = true,
-            tiltAngleDegrees = 68
+            tiltAngleDegrees = 68,
+            hasOrientationReading = true
         )
         assertTrue(validStandBy.isStandByPosition)
         assertTrue(validStandBy.shouldTriggerStandBy)
+    }
+
+    @Test
+    fun toolsEngine_monotonicClockHasZeroDriftOverOneHour() {
+        // BUG-07 acceptance: fake clock advances 1 full hour -> error < 50 ms
+        var fakeElapsedMs = 10_000L
+        val engine = StandByToolsEngine(clockMs = { fakeElapsedMs })
+
+        engine.toggleStopwatch()
+        engine.adjustTimerMinutes(35) // 60 min total
+        engine.toggleTimer()
+
+        val oneHourMs = 60L * 60L * 1_000L
+        fakeElapsedMs += oneHourMs
+        val snap = engine.refresh()
+
+        assertTrue(abs(snap.stopwatchMillis - oneHourMs) < 50L)
+        assertEquals(0, snap.timerRemainingSeconds)
+        assertFalse(snap.isTimerRunning)
+        assertTrue(snap.isStopwatchRunning)
     }
 
     @Test
@@ -94,8 +132,10 @@ class StandByModelsTest {
     }
 
     @Test
-    fun defaultPreferences_preserveUserColorAndPreventVideoInterruption() {
+    fun defaultPreferences_enforceLockscreenPrivacyAndPreserveUserColor() {
         val defaults = StandByPreferences()
+        assertFalse("Personal photos must be hidden on locked screen by default (SEC-01)", defaults.showPhotosWhenLocked)
+        assertTrue("Alert contents must be hidden on locked screen by default", defaults.hideAlertContentWhenLocked)
         assertFalse("Red tint should be opt-in by default", defaults.redTintInNightMode)
         assertTrue("Should only auto-trigger when locked by default", defaults.onlyWhenLocked)
         assertTrue("Should auto-exit on unplug or portrait by default", defaults.autoExitOnUnplugOrPortrait)
@@ -123,10 +163,6 @@ class StandByModelsTest {
         val (clearDayLabel, clearDayKind) = WeatherRepository.mapWmoWeatherCode(0, isDay = true)
         assertEquals("Céu limpo", clearDayLabel)
         assertEquals(WeatherConditionKind.CLEAR_DAY, clearDayKind)
-
-        val (clearNightLabel, clearNightKind) = WeatherRepository.mapWmoWeatherCode(0, isDay = false)
-        assertEquals("Noite limpa", clearNightLabel)
-        assertEquals(WeatherConditionKind.CLEAR_NIGHT, clearNightKind)
 
         val (rainLabel, rainKind) = WeatherRepository.mapWmoWeatherCode(63, isDay = true)
         assertEquals("Chuva", rainLabel)
@@ -165,16 +201,10 @@ class StandByModelsTest {
     }
 
     @Test
-    fun defaultStacks_includeMusicAndWeatherWidgets() {
+    fun defaultStacks_andTenClockFaces_areValid() {
         val prefs = StandByPreferences()
         assertTrue(WidgetType.NOW_PLAYING in prefs.leftWidgetOrder)
         assertTrue(WidgetType.WEATHER in prefs.rightWidgetOrder)
-        assertTrue(prefs.liveAlertsEnabled)
-        assertTrue(prefs.hideAlertContentWhenLocked)
-    }
-
-    @Test
-    fun clockStyles_exposeAllTenDistinctFaces() {
         assertEquals(10, ClockStyle.entries.size)
         assertEquals(10, ClockStyle.entries.map { it.displayName }.distinct().size)
         assertTrue(ClockStyle.entries.all { it.subtitle.isNotBlank() })

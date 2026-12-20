@@ -57,6 +57,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -117,6 +118,7 @@ fun SetupDashboardScreen(
     onSetRequireProppedUp: (Boolean) -> Unit,
     onSetLiveAlertsEnabled: (Boolean) -> Unit,
     onSetHideAlertContentWhenLocked: (Boolean) -> Unit,
+    onSetShowPhotosWhenLocked: (Boolean) -> Unit,
     onSelectWeatherCity: (WeatherCityPreset) -> Unit,
     onSearchWeatherCity: (String, (Boolean) -> Unit) -> Unit,
     onToggleWidgetInStack: (Boolean, WidgetType) -> Unit,
@@ -138,7 +140,7 @@ fun SetupDashboardScreen(
     val prefs = uiState.preferences
     val effectivePalette = if (uiState.isNightModeActive) StandByPalettes.NightRed else prefs.accentPalette
     val accent = effectivePalette.primary
-    val now by rememberCurrentDateTime(refreshMs = 1_000L)
+    val now by rememberCurrentDateTime()
     val haptic = LocalHapticFeedback.current
     val autoReady = hasOverlayPermission && prefs.backgroundAutoTriggerEnabled && uiState.isMonitorRunning
 
@@ -929,7 +931,7 @@ fun SetupDashboardScreen(
 
         // Photos Gallery + Quick Framing Position Picker
         item {
-            var previewIndex by remember(prefs.photoUris) { mutableStateOf(0) }
+            var previewIndex by remember(prefs.photoUris) { mutableIntStateOf(0) }
             val safePreviewIdx = if (prefs.photoUris.isNotEmpty()) previewIndex.coerceIn(0, prefs.photoUris.lastIndex) else 0
             val activePreviewUri = prefs.photoUris.getOrNull(safePreviewIdx)
             val activeFraming = activePreviewUri?.let { prefs.photoFraming[it] } ?: PhotoFraming()
@@ -1108,6 +1110,16 @@ fun SetupDashboardScreen(
                         }
                     }
                 }
+
+                HorizontalDivider(color = HairlineBorder, modifier = Modifier.padding(horizontal = 16.dp))
+
+                ToggleSettingRow(
+                    title = "Mostrar minhas fotos com tela bloqueada",
+                    subtitle = "Por privacidade, desligado por padrão (exige desbloqueio no bloqueio seguro)",
+                    checked = prefs.showPhotosWhenLocked,
+                    accent = accent,
+                    onCheckedChange = onSetShowPhotosWhenLocked
+                )
             }
         }
 
@@ -1421,6 +1433,7 @@ private fun SetupDashboardPreview() {
             onSetRequireProppedUp = {},
             onSetLiveAlertsEnabled = {},
             onSetHideAlertContentWhenLocked = {},
+            onSetShowPhotosWhenLocked = {},
             onSelectWeatherCity = {},
             onSearchWeatherCity = { _, _ -> },
             onToggleWidgetInStack = { _, _ -> },

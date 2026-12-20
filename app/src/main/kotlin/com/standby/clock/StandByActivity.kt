@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import androidx.activity.ComponentActivity
@@ -19,14 +18,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.standby.clock.engine.StandBySessionTracker
 import com.standby.clock.ui.StandByViewModel
 import com.standby.clock.ui.standby.StandByExperienceScreen
@@ -38,52 +38,37 @@ class StandByActivity : ComponentActivity() {
 
     private val viewModel: StandByViewModel by viewModels()
     private val wasAutoLaunched = mutableStateOf(false)
-    private val sessionRevision = mutableStateOf(0)
+    private val sessionRevision = mutableIntStateOf(0)
+    private val isExitingState = mutableStateOf(false)
     private val isDeviceLockedState = mutableStateOf(false)
+    private val isDeviceSecureState = mutableStateOf(false)
     private var brightnessAnimator: ValueAnimator? = null
+    private var exitingByAutoTrigger = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Lock onto the exact detected landscape side BEFORE first layout frame
         applyInitialLandscapeOrientation(intent)
         super.onCreate(savedInstanceState)
 
         configureSmoothWindowTransitions()
         wasAutoLaunched.value = intent?.getBooleanExtra(EXTRA_AUTO_LAUNCHED, false) == true
+        refreshLockState()
         configureStandByWindow()
         enableEdgeToEdge()
+
+        // BUG-09 fix: register Back callback once in onCreate reading current activity state
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                triggerSmoothManualExit()
+            }
+        })
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val autoLaunched = wasAutoLaunched.value
-            val revision = sessionRevision.value
-            val scope = rememberCoroutineScope()
-            var isExiting by remember(revision) { mutableStateOf(false) }
-
-            val triggerSmoothManualExit: () -> Unit = {
-                if (!isExiting) {
-                    isExiting = true
-                    scope.launch {
-                        delay(300L)
-                        StandBySessionTracker.onManuallyDismissed()
-                        finishWithSmoothTransition()
-                    }
-                }
-            }
-
-            // Override system Back button to use the same smooth scale+fade exit
-            LaunchedEffect(Unit) {
-                onBackPressedDispatcher.addCallback(
-                    this@StandByActivity,
-                    object : OnBackPressedCallback(true) {
-                        override fun handleOnBackPressed() {
-                            triggerSmoothManualExit()
-                        }
-                    }
-                )
-            }
+            val revision = sessionRevision.intValue
 
             // Relax from locked single-side landscape to sensorLandscape after transition completes
-            LaunchedEffect(Unit) {
+            LaunchedEffect(revision) {
                 delay(650L)
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
@@ -95,13 +80,13 @@ class StandByActivity : ComponentActivity() {
                 )
             }
 
-            // Track whether we observed landscape / charging in this session so rotating back to
-            // portrait ALWAYS exits reliably with a buttery melt-to-black choreography
-            var sawLandscape by remember(revision) { mutableStateOf(autoLaunched) }
-            var sawCharging by remember(revision) { mutableStateOf(autoLaunched) }
+            // BUG-03 fix: NEVER trigger auto-exit before DataStore preferences AND the first real
+            // orientation sensor reading have arrived!
+            var sawLandscape by remember(revision) { mutableStateOf(false) }
+            var sawCharging by remember(revision) { mutableStateOf(false) }
 
-            LaunchedEffect(state.sensors.isLandscape, state.sensors.isCharging) {
-                if (state.sensors.isLandscape) sawLandscape = true
+            LaunchedEffect(state.sensors.hasOrientationReading, state.sensors.isLandscape, state.sensors.isCharging) {
+                if (state.sensors.hasOrientationReading && state.sensors.isLandscape) sawLandscape = true
                 if (state.sensors.isCharging) sawCharging = true
             }
 
@@ -109,25 +94,28 @@ class StandByActivity : ComponentActivity() {
                 autoLaunched,
                 sawLandscape,
                 sawCharging,
+                state.preferencesLoaded,
                 state.preferences.autoExitOnUnplugOrPortrait,
+                state.sensors.hasOrientationReading,
                 state.sensors.isCharging,
                 state.sensors.isLandscape
             ) {
-                if (!state.preferences.autoExitOnUnplugOrPortrait) {
-                    isExiting = false
+                if (!state.preferencesLoaded || !state.preferences.autoExitOnUnplugOrPortrait) {
+                    isExitingState.value = false
+                    return@LaunchedEffect
+                }
+                if (!state.sensors.hasOrientationReading) {
                     return@LaunchedEffect
                 }
 
-                val shouldExitUnplug = sawCharging && !state.sensors.isCharging
-                val shouldExitPortrait = sawLandscape && !state.sensors.isLandscape
+                val shouldExitUnplug = (sawCharging || autoLaunched) && !state.sensors.isCharging
+                val shouldExitPortrait = (sawLandscape || autoLaunched) && !state.sensors.isLandscape
 
                 if (shouldExitUnplug || shouldExitPortrait) {
-                    // Brief 140ms debounce to ignore tiny hand tremors
                     delay(140L)
-                    // Start smooth scale-down + fade-out to pure OLED black
-                    isExiting = true
-                    // Wait for the 340ms melt-to-black animation + 50ms clean black settle
+                    isExitingState.value = true
                     delay(390L)
+                    exitingByAutoTrigger = true
                     if (shouldExitPortrait) {
                         StandBySessionTracker.onAutoExitedToPortrait()
                     } else {
@@ -135,16 +123,18 @@ class StandByActivity : ComponentActivity() {
                     }
                     finishWithSmoothTransition()
                 } else {
-                    // If user lays phone back horizontal mid-transition, smoothly spring back in!
-                    isExiting = false
+                    isExitingState.value = false
                 }
             }
 
             StandByTheme(darkTheme = true) {
                 StandByExperienceScreen(
                     uiState = state,
-                    isExiting = isExiting,
+                    isExiting = isExitingState.value,
                     isDeviceLocked = isDeviceLockedState.value,
+                    isDeviceSecure = isDeviceSecureState.value,
+                    allowImmediatePortraitFallback = false,
+                    onRequestUnlock = ::requestUnlockThen,
                     onSelectClockStyle = viewModel::setClockStyle,
                     onSelectAccent = viewModel::setAccentTheme,
                     onSelectMode = viewModel::setDefaultMode,
@@ -166,7 +156,7 @@ class StandByActivity : ComponentActivity() {
                     onDismissLiveAlert = viewModel::dismissLiveAlert,
                     onPickPhotos = { requestPhotoSelectionFromStandBy() },
                     onClearPhotos = viewModel::clearPhotos,
-                    onExit = triggerSmoothManualExit
+                    onExit = ::triggerSmoothManualExit
                 )
             }
         }
@@ -177,15 +167,26 @@ class StandByActivity : ComponentActivity() {
         setIntent(intent)
         applyInitialLandscapeOrientation(intent)
         wasAutoLaunched.value = intent.getBooleanExtra(EXTRA_AUTO_LAUNCHED, false)
-        sessionRevision.value += 1
+        isExitingState.value = false
+        exitingByAutoTrigger = false
+        sessionRevision.intValue += 1
+        refreshLockState()
     }
 
     override fun onResume() {
         super.onResume()
         StandBySessionTracker.isStandByVisible = true
-        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        isDeviceLockedState.value = km.isKeyguardLocked
+        exitingByAutoTrigger = false
+        refreshLockState()
         hideSystemBars()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // BUG-06 fix: leaving via Home / Recents counts as manual dismissal
+        if (!exitingByAutoTrigger) {
+            StandBySessionTracker.onManuallyDismissed()
+        }
     }
 
     override fun onPause() {
@@ -193,10 +194,53 @@ class StandByActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        if (!exitingByAutoTrigger && !isChangingConfigurations) {
+            StandBySessionTracker.onManuallyDismissed()
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
         brightnessAnimator?.cancel()
         brightnessAnimator = null
         super.onDestroy()
+    }
+
+    private fun refreshLockState() {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        isDeviceLockedState.value = km.isKeyguardLocked
+        isDeviceSecureState.value = km.isDeviceSecure
+    }
+
+    private fun triggerSmoothManualExit() {
+        if (isExitingState.value) return
+        isExitingState.value = true
+        lifecycleScope.launch {
+            delay(300L)
+            StandBySessionTracker.onManuallyDismissed()
+            finishWithSmoothTransition()
+        }
+    }
+
+    private fun requestUnlockThen(onUnlocked: () -> Unit) {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (!km.isKeyguardLocked) {
+            refreshLockState()
+            onUnlocked()
+            return
+        }
+        km.requestDismissKeyguard(
+            this,
+            object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    runOnUiThread {
+                        refreshLockState()
+                        onUnlocked()
+                    }
+                }
+            }
+        )
     }
 
     private fun configureSmoothWindowTransitions() {
@@ -222,26 +266,8 @@ class StandByActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Android's system Photo Picker cannot run over a locked screen (security restriction),
-     * and singleInstance activities conflict with startActivityForResult.
-     * When locked, cleanly prompt native unlock first, then route to MainActivity to open
-     * the Photo Picker and return right back to StandBy with the new photos.
-     */
     private fun requestPhotoSelectionFromStandBy() {
-        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        if (keyguardManager.isKeyguardLocked) {
-            keyguardManager.requestDismissKeyguard(
-                this,
-                object : KeyguardManager.KeyguardDismissCallback() {
-                    override fun onDismissSucceeded() {
-                        runOnUiThread { openMainActivityPhotoPicker() }
-                    }
-                }
-            )
-        } else {
-            openMainActivityPhotoPicker()
-        }
+        requestUnlockThen { openMainActivityPhotoPicker() }
     }
 
     private fun openMainActivityPhotoPicker() {
@@ -266,17 +292,11 @@ class StandByActivity : ComponentActivity() {
     private fun animateWindowBrightness(dim: Boolean) {
         brightnessAnimator?.cancel()
 
-        val systemBrightness = readSystemBrightnessFraction()
         val currentOverride = window.attributes.screenBrightness
-        val startBrightness = if (currentOverride in 0.01f..1f) currentOverride else systemBrightness
-        val targetBrightness = if (dim) 0.12f else systemBrightness
+        val startBrightness = if (currentOverride in 0.01f..1f) currentOverride else 0.55f
+        val targetBrightness = if (dim) 0.12f else 0.55f
 
-        if (kotlin.math.abs(startBrightness - targetBrightness) < 0.01f) {
-            if (!dim) {
-                val params = window.attributes
-                params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                window.attributes = params
-            }
+        if (!dim && currentOverride < 0f) {
             return
         }
 
@@ -300,13 +320,6 @@ class StandByActivity : ComponentActivity() {
             })
             start()
         }
-    }
-
-    private fun readSystemBrightnessFraction(): Float {
-        val raw = runCatching {
-            Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 140)
-        }.getOrDefault(140)
-        return (raw / 255f).coerceIn(0.20f, 0.90f)
     }
 
     private fun configureStandByWindow() {

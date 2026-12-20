@@ -5,14 +5,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Coordinates runtime state between StandByMonitorService and StandByActivity
- * so:
- * 1) Manual dismissal never triggers an infinite relaunch loop.
+ * Coordinates runtime state between StandByMonitorService, MainActivity, and StandByActivity so:
+ * 1) Pressing Power / Home / Recents never triggers an infinite relaunch loop (BUG-01, BUG-06).
  * 2) Auto-exiting back to portrait immediately re-arms the service for the next horizontal rotation.
  */
 object StandBySessionTracker {
     @Volatile
     var isStandByVisible: Boolean = false
+
+    @Volatile
+    var isMainAppForeground: Boolean = false
 
     @Volatile
     var dismissedWhileChargingLandscape: Boolean = false

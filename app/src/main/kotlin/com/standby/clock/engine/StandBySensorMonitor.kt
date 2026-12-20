@@ -9,6 +9,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.BatteryManager
+import androidx.core.content.ContextCompat
 import com.standby.clock.data.ChargeType
 import com.standby.clock.data.DeviceSensorState
 import kotlinx.coroutines.channels.awaitClose
@@ -16,16 +17,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
-import kotlin.math.acos
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
- * Reverse-engineered StandBy hardware trigger monitor:
+ * Reverse-engineered StandBy hardware sensor monitor:
  * 1. Battery / Charging state (USB, AC, Wireless) via ACTION_BATTERY_CHANGED
- * 2. Landscape + Upright Stand Tilt via Gravity/Accelerometer sensors
- *    (distinguishes a phone propped up on a desk stand vs lying flat on a table)
- * 3. Ambient Light (lux) via TYPE_LIGHT sensor for automatic crimson Night Mode
+ * 2. Landscape + Upright Stand Tilt via OrientationClassifier (prevents flat-on-table false positives)
+ * 3. Ambient Light (lux) via TYPE_LIGHT sensor for automatic smooth Night Mode dimming
  */
 class StandBySensorMonitor(private val context: Context) {
 
@@ -34,9 +32,11 @@ class StandBySensorMonitor(private val context: Context) {
         val gravitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val lightSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
+        val naturallyLandscape = OrientationClassifier.isNaturallyLandscapeDevice(context)
 
         var currentState = readInitialBatteryState(context).copy(
-            hasLightSensor = lightSensor != null
+            hasLightSensor = lightSensor != null,
+            hasOrientationReading = false
         )
         trySend(currentState)
 
@@ -50,44 +50,53 @@ class StandBySensorMonitor(private val context: Context) {
         }
 
         val batteryFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        context.registerReceiver(batteryReceiver, batteryFilter)
+        ContextCompat.registerReceiver(
+            context,
+            batteryReceiver,
+            batteryFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
-        // Low-pass filter state for smooth orientation readings without jitter
+        var initializedFilter = false
         var smoothX = 0f
         var smoothY = 9.8f
         var smoothZ = 0f
-        val alpha = 0.25f
+        val alpha = 0.35f
 
         val sensorListener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 when (event.sensor.type) {
                     Sensor.TYPE_GRAVITY, Sensor.TYPE_ACCELEROMETER -> {
-                        smoothX = smoothX + alpha * (event.values[0] - smoothX)
-                        smoothY = smoothY + alpha * (event.values[1] - smoothY)
-                        smoothZ = smoothZ + alpha * (event.values[2] - smoothZ)
+                        if (!initializedFilter) {
+                            smoothX = event.values[0]
+                            smoothY = event.values[1]
+                            smoothZ = event.values[2]
+                            initializedFilter = true
+                        } else {
+                            smoothX += alpha * (event.values[0] - smoothX)
+                            smoothY += alpha * (event.values[1] - smoothY)
+                            smoothZ += alpha * (event.values[2] - smoothZ)
+                        }
 
-                        val magnitude = sqrt(
-                            smoothX * smoothX + smoothY * smoothY + smoothZ * smoothZ
-                        ).coerceAtLeast(0.01f)
-
-                        // Angle relative to flat horizontal plane (0° = flat on table, 90° = vertical stand)
-                        val cosFromFlat = (abs(smoothZ) / magnitude).coerceIn(0f, 1f)
-                        val angleFromVerticalPlane = Math.toDegrees(acos(cosFromFlat.toDouble()))
-                        val uprightAngle = (90.0 - angleFromVerticalPlane).roundToInt().coerceIn(0, 90)
-
-                        val isLandscape = abs(smoothX) > abs(smoothY) * 1.15f
-                        // Propped up like a MagSafe / bedside dock (tilted at least 25° off flat)
-                        val isProppedUp = uprightAngle >= 25
+                        val classification = OrientationClassifier.classify(
+                            x = smoothX,
+                            y = smoothY,
+                            z = smoothZ,
+                            wasLandscape = currentState.isLandscape,
+                            isNaturallyLandscapeDevice = naturallyLandscape
+                        )
 
                         if (
-                            currentState.isLandscape != isLandscape ||
-                            currentState.isProppedUp != isProppedUp ||
-                            abs(currentState.tiltAngleDegrees - uprightAngle) >= 3
+                            !currentState.hasOrientationReading ||
+                            currentState.isLandscape != classification.isLandscape ||
+                            currentState.isProppedUp != classification.isProppedUp ||
+                            abs(currentState.tiltAngleDegrees - classification.tiltAngleDegrees) >= 3
                         ) {
                             currentState = currentState.copy(
-                                isLandscape = isLandscape,
-                                isProppedUp = isProppedUp,
-                                tiltAngleDegrees = uprightAngle
+                                isLandscape = classification.isLandscape,
+                                isProppedUp = classification.isProppedUp,
+                                tiltAngleDegrees = classification.tiltAngleDegrees,
+                                hasOrientationReading = true
                             )
                             trySend(currentState)
                         }
@@ -107,7 +116,7 @@ class StandBySensorMonitor(private val context: Context) {
         }
 
         gravitySensor?.let {
-            sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
+            sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_NORMAL)
         }
         lightSensor?.let {
             sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_NORMAL)

@@ -54,8 +54,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.standby.clock.data.AccentPalette
 import com.standby.clock.data.ClockStyle
 import com.standby.clock.data.DeviceSensorState
@@ -71,7 +73,6 @@ fun ClocksModeScreen(
     preferences: StandByPreferences,
     sensors: DeviceSensorState,
     isNightMode: Boolean,
-    now: LocalDateTime,
     onClockStyleChanged: (ClockStyle) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -102,80 +103,111 @@ fun ClocksModeScreen(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            when (styles[page]) {
-                ClockStyle.FLOAT_BUBBLE -> FloatBubbleClock(
-                    now = now,
-                    palette = effectivePalette,
-                    use24Hour = preferences.use24HourFormat,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode,
-                    sensors = sensors
-                )
-                ClockStyle.DIGITAL_BOLD -> DigitalBoldClock(
-                    now = now,
-                    palette = effectivePalette,
-                    use24Hour = preferences.use24HourFormat,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode,
-                    sensors = sensors
-                )
-                ClockStyle.ANALOG_CLASSIC -> AnalogStudioClock(
-                    now = now,
-                    palette = effectivePalette,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode
-                )
-                ClockStyle.FLIP_RETRO -> FlipRetroClock(
-                    now = now,
-                    palette = effectivePalette,
-                    use24Hour = preferences.use24HourFormat,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode
-                )
-                ClockStyle.SOLAR_GLOW -> SolarGlowClock(
-                    now = now,
-                    palette = effectivePalette,
-                    use24Hour = preferences.use24HourFormat,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode
-                )
-                ClockStyle.WORLD_ATLAS -> WorldAtlasClock(
-                    now = now,
-                    cityLabel = preferences.weatherCityName,
-                    palette = effectivePalette,
-                    use24Hour = preferences.use24HourFormat,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode
-                )
-                ClockStyle.NEON_OUTLINE -> NeonOutlineClock(
-                    now = now,
-                    palette = effectivePalette,
-                    use24Hour = preferences.use24HourFormat,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode
-                )
-                ClockStyle.CHRONO_RING -> ChronoRingClock(
-                    now = now,
-                    palette = effectivePalette,
-                    use24Hour = preferences.use24HourFormat,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode,
-                    sensors = sensors
-                )
-                ClockStyle.EDITORIAL_SERIF -> EditorialSerifClock(
-                    now = now,
-                    palette = effectivePalette,
-                    use24Hour = preferences.use24HourFormat,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode
-                )
-                ClockStyle.PIXEL_MATRIX -> PixelMatrixClock(
-                    now = now,
-                    palette = effectivePalette,
-                    use24Hour = preferences.use24HourFormat,
-                    showSeconds = preferences.showSeconds,
-                    isNightMode = isNightMode
-                )
+            val style = styles[page]
+            when (style) {
+                ClockStyle.FLOAT_BUBBLE -> {
+                    val now by rememberSecondTickDateTime()
+                    FloatBubbleClock(
+                        now = now,
+                        palette = effectivePalette,
+                        use24Hour = preferences.use24HourFormat,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode,
+                        sensors = sensors
+                    )
+                }
+                ClockStyle.DIGITAL_BOLD -> {
+                    val now by rememberSecondTickDateTime()
+                    DigitalBoldClock(
+                        now = now,
+                        palette = effectivePalette,
+                        use24Hour = preferences.use24HourFormat,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode,
+                        sensors = sensors
+                    )
+                }
+                ClockStyle.ANALOG_CLASSIC -> {
+                    val now by rememberSmoothClockDateTime(smooth = preferences.showSeconds)
+                    AnalogStudioClock(
+                        now = now,
+                        palette = effectivePalette,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode
+                    )
+                }
+                ClockStyle.FLIP_RETRO -> {
+                    val now by rememberSecondTickDateTime()
+                    FlipRetroClock(
+                        now = now,
+                        palette = effectivePalette,
+                        use24Hour = preferences.use24HourFormat,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode
+                    )
+                }
+                ClockStyle.SOLAR_GLOW -> {
+                    val now by rememberSecondTickDateTime()
+                    SolarGlowClock(
+                        now = now,
+                        palette = effectivePalette,
+                        use24Hour = preferences.use24HourFormat,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode
+                    )
+                }
+                ClockStyle.WORLD_ATLAS -> {
+                    val now by rememberSecondTickDateTime()
+                    WorldAtlasClock(
+                        now = now,
+                        cityLabel = preferences.weatherCityName,
+                        palette = effectivePalette,
+                        use24Hour = preferences.use24HourFormat,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode
+                    )
+                }
+                ClockStyle.NEON_OUTLINE -> {
+                    val now by rememberSecondTickDateTime()
+                    NeonOutlineClock(
+                        now = now,
+                        palette = effectivePalette,
+                        use24Hour = preferences.use24HourFormat,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode
+                    )
+                }
+                ClockStyle.CHRONO_RING -> {
+                    val now by rememberSmoothClockDateTime(smooth = preferences.showSeconds)
+                    ChronoRingClock(
+                        now = now,
+                        palette = effectivePalette,
+                        use24Hour = preferences.use24HourFormat,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode,
+                        sensors = sensors
+                    )
+                }
+                ClockStyle.EDITORIAL_SERIF -> {
+                    val now by rememberSecondTickDateTime()
+                    EditorialSerifClock(
+                        now = now,
+                        palette = effectivePalette,
+                        use24Hour = preferences.use24HourFormat,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode
+                    )
+                }
+                ClockStyle.PIXEL_MATRIX -> {
+                    val now by rememberSecondTickDateTime()
+                    PixelMatrixClock(
+                        now = now,
+                        palette = effectivePalette,
+                        use24Hour = preferences.use24HourFormat,
+                        showSeconds = preferences.showSeconds,
+                        isNightMode = isNightMode
+                    )
+                }
             }
         }
 
@@ -285,7 +317,7 @@ private fun FloatBubbleClock(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.offset(y = driftY.dp)
+                modifier = Modifier.offset { IntOffset(0, driftY.dp.roundToPx()) }
             ) {
                 Text(
                     text = hours,
@@ -317,7 +349,7 @@ private fun FloatBubbleClock(
                         letterSpacing = (-6).sp,
                         fontFeatureSettings = "tnum"
                     ),
-                    modifier = Modifier.offset(y = (-driftY * 0.6f).dp)
+                    modifier = Modifier.offset { IntOffset(0, (-driftY * 0.6f).dp.roundToPx()) }
                 )
             }
 

@@ -154,7 +154,9 @@ flowchart LR
 | **Loop infinito ou disparo único na rotação** | `StandByActivity` isolada em *Task* dedicada (`singleInstance` + `taskAffinity`), histerese nos eixos `X/Y` e sincronização explícita via `StandBySessionTracker` ao retornar para retrato. |
 | **Compose dentro de `DreamService`** | Implementação manual de `LifecycleRegistry`, `SavedStateRegistryController` e `ViewModelStore` anexados à `DecorView` e à `ComposeView`. |
 | **Consumo de bateria em segundo plano** | Sensores e `PARTIAL_WAKE_LOCK` só são registrados enquanto o dispositivo está efetivamente conectado à energia. |
-| **Conformidade com a Google Play Store** | Uso do *Photo Picker* oficial (zero `READ_MEDIA_IMAGES`), declaração explícita de `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` (Android 14+) e sem permissões restritas desnecessárias. |
+| **Conformidade e transparência (Google Play)** | Uso do *Photo Picker* oficial (zero `READ_MEDIA_IMAGES`), `DreamService` nativo e política de privacidade explícita; o modo de ativação instantânea usa `SYSTEM_ALERT_WINDOW` + `FOREGROUND_SERVICE_SPECIAL_USE` (sujeito a revisão manual com justificativa e vídeo na Play Console — veja [PLAY_STORE_CHECKLIST.md](docs/PLAY_STORE_CHECKLIST.md)). |
+| **Privacidade na tela bloqueada** | Fotos pessoais ocultas por padrão com tela bloqueada segura (opção configurável), alertas com modo privacidade e bloqueio de alterações de configuração sem desbloqueio (`requestDismissKeyguard`). |
+| **Qualidade & Regressão (21 testes)** | Suíte combinando JUnit 4 + **Robolectric 4.18** cobrindo ciclo do `StandByMonitorService`, `StandByActivity`, ruído de sensor de luz, classificação de orientação (mesa plana vs suporte vs tablet), revogação de URIs e precisão monotônica do cronômetro. |
 
 ---
 
@@ -166,7 +168,7 @@ flowchart LR
 * **Persistência:** Jetpack DataStore Preferences
 * **Imagens:** Coil Compose + Android Photo Picker (`ActivityResultContracts.PickMultipleVisualMedia`)
 * **Build & Tooling:** Gradle 9.1 (Kotlin DSL + Version Catalog), AGP 9.0, compileSdk 36.1, minSdk 26
-* **Testes:** JUnit 4 + Kotlin Coroutines Test
+* **Testes:** JUnit 4 + Kotlin Coroutines Test + Robolectric 4.18 (testes de Service, Activity e ViewModel em SDK 36)
 
 ---
 

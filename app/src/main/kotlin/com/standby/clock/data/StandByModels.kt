@@ -140,6 +140,7 @@ data class StandByPreferences(
     val requireProppedUpAngle: Boolean = false,
     val liveAlertsEnabled: Boolean = true,
     val hideAlertContentWhenLocked: Boolean = true,
+    val showPhotosWhenLocked: Boolean = false,
     val weatherCityName: String = "São Paulo",
     val weatherLat: Double = -23.5505,
     val weatherLon: Double = -46.6333,
@@ -171,10 +172,11 @@ data class DeviceSensorState(
     val isProppedUp: Boolean = false,
     val tiltAngleDegrees: Int = 0,
     val ambientLux: Float = 120f,
-    val hasLightSensor: Boolean = true
+    val hasLightSensor: Boolean = true,
+    val hasOrientationReading: Boolean = false
 ) {
     val isStandByPosition: Boolean
-        get() = isLandscape && isProppedUp
+        get() = hasOrientationReading && isLandscape && isProppedUp
 
     val shouldTriggerStandBy: Boolean
         get() = isCharging && isStandByPosition

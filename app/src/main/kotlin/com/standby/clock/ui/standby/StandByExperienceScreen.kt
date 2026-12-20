@@ -36,12 +36,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -61,7 +61,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.standby.clock.data.ClockStyle
@@ -81,6 +84,9 @@ fun StandByExperienceScreen(
     uiState: StandByUiState,
     isExiting: Boolean = false,
     isDeviceLocked: Boolean = false,
+    isDeviceSecure: Boolean = false,
+    allowImmediatePortraitFallback: Boolean = false,
+    onRequestUnlock: ((() -> Unit) -> Unit)? = null,
     onSelectClockStyle: (ClockStyle) -> Unit,
     onSelectAccent: (String) -> Unit,
     onSelectMode: (StandByMode) -> Unit,
@@ -104,12 +110,25 @@ fun StandByExperienceScreen(
     onClearPhotos: (() -> Unit)? = null,
     onExit: () -> Unit
 ) {
+    // BUG-04 fix: wait until DataStore preferences are loaded before mounting the pager
+    // so initialPage always matches the user's saved defaultMode without flashing Widgets.
+    if (!uiState.preferencesLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        )
+        return
+    }
+
     val prefs = uiState.preferences
     val isNightMode = uiState.isNightModeActive
     val effectivePalette = if (isNightMode) StandByPalettes.NightRed else prefs.accentPalette
-    val now by rememberCurrentDateTime(refreshMs = 100L)
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+
+    val isSecurelyLocked = isDeviceLocked && isDeviceSecure
+    val isPhotosProtectedByLock = isSecurelyLocked && !prefs.showPhotosWhenLocked
 
     val modes = StandByMode.entries
     val initialPage = modes.indexOf(prefs.defaultMode).coerceAtLeast(0)
@@ -119,10 +138,21 @@ fun StandByExperienceScreen(
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var isFramingPhoto by remember { mutableStateOf(false) }
 
+    // COMP-01 / COMP-02: on phones wait 450ms for landscape rotation so portrait never flashes;
+    // on Android 16 tablets / portrait DreamService, fall back cleanly to Portrait StandBy Clock
+    // instead of staying black forever!
+    var portraitFallbackSettled by remember { mutableStateOf(allowImmediatePortraitFallback) }
+    LaunchedEffect(allowImmediatePortraitFallback) {
+        if (!allowImmediatePortraitFallback) {
+            delay(450L)
+            portraitFallbackSettled = true
+        }
+    }
+
     // Persist chosen mode as the user swipes horizontally between Widgets / Photos / Clocks
     LaunchedEffect(horizontalPagerState.settledPage) {
         val settled = modes[horizontalPagerState.settledPage]
-        if (settled != prefs.defaultMode) {
+        if (settled != prefs.defaultMode && !isSecurelyLocked) {
             onSelectMode(settled)
         }
     }
@@ -161,6 +191,15 @@ fun StandByExperienceScreen(
     val burnInOffsetX by animateDpAsState(targetOffsetX, tween(1800), label = "oled_x")
     val burnInOffsetY by animateDpAsState(targetOffsetY, tween(1800), label = "oled_y")
 
+    // SEC-04: gate customization / settings edits behind device unlock when keyguard is secure
+    val requireUnlockThen: (() -> Unit) -> Unit = { action ->
+        if (isSecurelyLocked) {
+            onRequestUnlock?.invoke(action)
+        } else {
+            action()
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -179,15 +218,16 @@ fun StandByExperienceScreen(
                 onLongClick = {
                     if (isFramingPhoto) return@combinedClickable
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    showCustomizeSheet = true
-                    showHud = false
+                    requireUnlockThen {
+                        showCustomizeSheet = true
+                        showHud = false
+                    }
                 }
             )
     ) {
-        // Wait until Android finishes rotating the window to landscape before revealing UI,
-        // and smoothly melt scale + alpha into pure OLED black when rotating back to vertical.
         val isLandscapeReady = maxWidth > maxHeight
-        val shouldShowContent = isLandscapeReady && !isExiting
+        val showPortraitFallback = !isLandscapeReady && portraitFallbackSettled
+        val shouldShowContent = (isLandscapeReady || showPortraitFallback) && !isExiting
 
         val contentAlpha by animateFloatAsState(
             targetValue = if (shouldShowContent) 1f else 0f,
@@ -206,63 +246,79 @@ fun StandByExperienceScreen(
             label = "standby_scale"
         )
 
-        if (isLandscapeReady || contentAlpha > 0.01f) {
-            // Main 3-mode Horizontal Pager with OLED micro-drift and silky enter/exit choreography
-            HorizontalPager(
-                state = horizontalPagerState,
-                userScrollEnabled = !isFramingPhoto,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = contentAlpha
-                        scaleX = contentScale
-                        scaleY = contentScale
+        if (isLandscapeReady || showPortraitFallback || contentAlpha > 0.01f) {
+            if (isLandscapeReady) {
+                HorizontalPager(
+                    state = horizontalPagerState,
+                    userScrollEnabled = !isFramingPhoto,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = contentAlpha
+                            scaleX = contentScale
+                            scaleY = contentScale
+                        }
+                        .offset { IntOffset(burnInOffsetX.roundToPx(), burnInOffsetY.roundToPx()) }
+                ) { page ->
+                    when (modes[page]) {
+                        StandByMode.WIDGETS -> WidgetsModeScreen(
+                            preferences = prefs,
+                            sensors = uiState.sensors,
+                            tools = uiState.tools,
+                            weather = uiState.weather,
+                            nowPlaying = uiState.nowPlaying,
+                            isNotificationAccessConnected = uiState.isNotificationAccessConnected,
+                            isNightMode = isNightMode,
+                            onToggleTimer = onToggleTimer,
+                            onResetTimer = onResetTimer,
+                            onAdjustTimerMinutes = onAdjustTimerMinutes,
+                            onToggleStopwatch = onToggleStopwatch,
+                            onResetStopwatch = onResetStopwatch,
+                            onToggleMediaPlayPause = onToggleMediaPlayPause,
+                            onSkipMediaNext = onSkipMediaNext,
+                            onSkipMediaPrevious = onSkipMediaPrevious
+                        )
+                        StandByMode.PHOTOS -> PhotosModeScreen(
+                            preferences = prefs,
+                            isNightMode = isNightMode,
+                            isPhotosProtectedByLock = isPhotosProtectedByLock,
+                            onSelectAmbientWallpaper = onSelectAmbientWallpaper,
+                            onSetPhotoFraming = onSetPhotoFraming,
+                            onFramingModeChanged = { isFramingPhoto = it },
+                            onRequestUnlock = onRequestUnlock,
+                            onPickPhotos = onPickPhotos
+                        )
+                        StandByMode.CLOCKS -> ClocksModeScreen(
+                            preferences = prefs,
+                            sensors = uiState.sensors,
+                            isNightMode = isNightMode,
+                            onClockStyleChanged = { style ->
+                                if (!isSecurelyLocked) onSelectClockStyle(style)
+                            }
+                        )
                     }
-                    .offset(x = burnInOffsetX, y = burnInOffsetY)
-            ) { page ->
-                when (modes[page]) {
-                    StandByMode.WIDGETS -> WidgetsModeScreen(
-                        preferences = prefs,
-                        sensors = uiState.sensors,
-                        tools = uiState.tools,
-                        weather = uiState.weather,
-                        nowPlaying = uiState.nowPlaying,
-                        isNotificationAccessConnected = uiState.isNotificationAccessConnected,
-                        isNightMode = isNightMode,
-                        now = now,
-                        onToggleTimer = onToggleTimer,
-                        onResetTimer = onResetTimer,
-                        onAdjustTimerMinutes = onAdjustTimerMinutes,
-                        onToggleStopwatch = onToggleStopwatch,
-                        onResetStopwatch = onResetStopwatch,
-                        onToggleMediaPlayPause = onToggleMediaPlayPause,
-                        onSkipMediaNext = onSkipMediaNext,
-                        onSkipMediaPrevious = onSkipMediaPrevious
-                    )
-                    StandByMode.PHOTOS -> PhotosModeScreen(
-                        preferences = prefs,
-                        isNightMode = isNightMode,
-                        now = now,
-                        onSelectAmbientWallpaper = onSelectAmbientWallpaper,
-                        onSetPhotoFraming = onSetPhotoFraming,
-                        onFramingModeChanged = { isFramingPhoto = it },
-                        onPickPhotos = onPickPhotos
-                    )
-                    StandByMode.CLOCKS -> ClocksModeScreen(
-                        preferences = prefs,
-                        sensors = uiState.sensors,
-                        isNightMode = isNightMode,
-                        now = now,
-                        onClockStyleChanged = onSelectClockStyle
-                    )
                 }
+            } else if (showPortraitFallback) {
+                PortraitFallbackClock(
+                    uiState = uiState,
+                    palette = effectivePalette,
+                    isNightMode = isNightMode,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = contentAlpha
+                            scaleX = contentScale
+                            scaleY = contentScale
+                        }
+                        .offset { IntOffset(burnInOffsetX.roundToPx(), burnInOffsetY.roundToPx()) }
+                )
             }
         }
 
         // iOS-style Minimal Live Notification Alert Banner (with Lockscreen Privacy Mode)
         val liveAlert = uiState.latestAlert
         AnimatedVisibility(
-            visible = isLandscapeReady && !isExiting && liveAlert != null && !showHud && !showCustomizeSheet,
+            visible = shouldShowContent && liveAlert != null && !showHud && !showCustomizeSheet,
             enter = fadeIn(tween(260)) + slideInVertically { -it },
             exit = fadeOut(tween(240)) + slideOutVertically { -it },
             modifier = Modifier
@@ -344,42 +400,46 @@ fun StandByExperienceScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                modes.forEachIndexed { idx, mode ->
-                    val selected = horizontalPagerState.currentPage == idx
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (selected) effectivePalette.primary.copy(alpha = 0.24f)
-                                else Color.Transparent
+                if (isLandscapeReady) {
+                    modes.forEachIndexed { idx, mode ->
+                        val selected = horizontalPagerState.currentPage == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (selected) effectivePalette.primary.copy(alpha = 0.24f)
+                                    else Color.Transparent
+                                )
+                                .clickable {
+                                    scope.launch { horizontalPagerState.animateScrollToPage(idx) }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = mode.displayName,
+                                color = if (selected) effectivePalette.primary else Color.White.copy(alpha = 0.72f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            .clickable {
-                                scope.launch { horizontalPagerState.animateScrollToPage(idx) }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = mode.displayName,
-                            color = if (selected) effectivePalette.primary else Color.White.copy(alpha = 0.72f),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        }
                     }
+
+                    Spacer(Modifier.width(4.dp))
                 }
 
-                Spacer(Modifier.width(4.dp))
-
-                // Quick Night Mode toggle
+                // Quick Night Mode toggle (requires unlock when securely locked — SEC-04)
                 HudIconButton(
                     highlighted = isNightMode,
                     accent = effectivePalette.primary,
                     onClick = {
-                        val next = when (prefs.nightModeOption) {
-                            NightModeOption.ALWAYS_ON -> NightModeOption.OFF
-                            NightModeOption.OFF -> NightModeOption.AUTO
-                            NightModeOption.AUTO -> NightModeOption.ALWAYS_ON
+                        requireUnlockThen {
+                            val next = when (prefs.nightModeOption) {
+                                NightModeOption.ALWAYS_ON -> NightModeOption.OFF
+                                NightModeOption.OFF -> NightModeOption.AUTO
+                                NightModeOption.AUTO -> NightModeOption.ALWAYS_ON
+                            }
+                            onSetNightModeOption(next)
                         }
-                        onSetNightModeOption(next)
                     }
                 ) {
                     Icon(
@@ -389,17 +449,19 @@ fun StandByExperienceScreen(
                     )
                 }
 
-                // Customize button
+                // Customize button (requires unlock when securely locked — SEC-04)
                 HudIconButton(
                     highlighted = false,
                     accent = effectivePalette.primary,
                     onClick = {
-                        showHud = false
-                        showCustomizeSheet = true
+                        requireUnlockThen {
+                            showHud = false
+                            showCustomizeSheet = true
+                        }
                     }
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Tune,
+                        imageVector = if (isSecurelyLocked) Icons.Rounded.Lock else Icons.Rounded.Tune,
                         contentDescription = "Personalizar",
                         modifier = Modifier.size(18.dp)
                     )
@@ -430,7 +492,11 @@ fun StandByExperienceScreen(
                 .padding(bottom = 14.dp)
         ) {
             Text(
-                text = "Deslize ↔ para modos  •  Segure a tela para personalizar",
+                text = if (isSecurelyLocked) {
+                    "Deslize ↔ para modos  •  Desbloqueie para personalizar"
+                } else {
+                    "Deslize ↔ para modos  •  Segure a tela para personalizar"
+                },
                 color = Color.White.copy(alpha = 0.55f),
                 fontSize = 12.sp,
                 modifier = Modifier
@@ -440,9 +506,9 @@ fun StandByExperienceScreen(
             )
         }
 
-        // Glassmorphic In-StandBy Customization Panel (opened by Long-Press or HUD button)
+        // Glassmorphic In-StandBy Customization Panel (only when unlocked)
         AnimatedVisibility(
-            visible = showCustomizeSheet,
+            visible = showCustomizeSheet && !isSecurelyLocked,
             enter = fadeIn(tween(220)) + slideInVertically { it / 2 },
             exit = fadeOut(tween(200)) + slideOutVertically { it / 2 },
             modifier = Modifier
@@ -462,6 +528,88 @@ fun StandByExperienceScreen(
                 onClearPhotos = onClearPhotos,
                 onClose = { showCustomizeSheet = false }
             )
+        }
+    }
+}
+
+/**
+ * COMP-01 / COMP-02: clean vertical OLED clock shown when DreamService runs in portrait
+ * or on Android 16 large screens (>= 600dp) that ignore locked landscape orientation.
+ */
+@Composable
+private fun PortraitFallbackClock(
+    uiState: StandByUiState,
+    palette: com.standby.clock.data.AccentPalette,
+    isNightMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val now by rememberSecondTickDateTime()
+    val prefs = uiState.preferences
+    val fg = if (isNightMode) palette.primary else Color(0xFFF5F5F7)
+
+    Column(
+        modifier = modifier.padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = now.formatShortDatePt().uppercase(),
+            color = palette.primary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 2.sp
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = now.formatHours(prefs.use24HourFormat),
+            color = fg,
+            style = TextStyle(
+                fontSize = 136.sp,
+                fontWeight = FontWeight.Black,
+                lineHeight = 128.sp,
+                letterSpacing = (-4).sp,
+                fontFeatureSettings = "tnum"
+            )
+        )
+        Text(
+            text = now.formatMinutes(),
+            color = palette.primary,
+            style = TextStyle(
+                fontSize = 136.sp,
+                fontWeight = FontWeight.Black,
+                lineHeight = 128.sp,
+                letterSpacing = (-4).sp,
+                fontFeatureSettings = "tnum"
+            )
+        )
+        Spacer(Modifier.height(20.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (prefs.showSeconds) {
+                Text(
+                    text = "${now.formatSeconds()}s",
+                    color = palette.secondary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+            }
+            if (uiState.sensors.isCharging) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = palette.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "${uiState.sensors.batteryLevel}%",
+                    color = palette.primary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

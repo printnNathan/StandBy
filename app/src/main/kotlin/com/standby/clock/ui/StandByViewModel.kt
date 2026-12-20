@@ -24,12 +24,14 @@ import com.standby.clock.engine.StandByMediaAndAlertsHub
 import com.standby.clock.engine.StandByMonitorService
 import com.standby.clock.engine.StandBySensorMonitor
 import com.standby.clock.engine.StandBySessionTracker
+import com.standby.clock.engine.StandByToolsStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -53,6 +55,7 @@ data class InteractiveToolsState(
 
 data class StandByUiState(
     val preferences: StandByPreferences = StandByPreferences(),
+    val preferencesLoaded: Boolean = false,
     val sensors: DeviceSensorState = DeviceSensorState(),
     val tools: InteractiveToolsState = InteractiveToolsState(),
     val weather: WeatherState = WeatherState(),
@@ -71,18 +74,20 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
     private val repository = StandByPreferencesRepository(application)
     private val sensorMonitor = StandBySensorMonitor(application)
     private val weatherRepository = WeatherRepository()
-
-    private val _tools = MutableStateFlow(InteractiveToolsState())
-    val tools: StateFlow<InteractiveToolsState> = _tools.asStateFlow()
+    private val toolsEngine = StandByToolsStore.engine
 
     private val _weather = MutableStateFlow(WeatherState(isLoading = true))
     private val _lastStableDark = MutableStateFlow(false)
+    private var activeToolsTickerJob: Job? = null
 
-    private val prefsFlow = repository.preferencesFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = StandByPreferences()
-    )
+    private val loadedPrefsFlow: StateFlow<LoadedPrefs> =
+        repository.preferencesFlow
+            .map { LoadedPrefs(it, loaded = true) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = LoadedPrefs(StandByPreferences(), loaded = false)
+            )
 
     private val sensorsFlow = sensorMonitor.observeDeviceState().stateIn(
         scope = viewModelScope,
@@ -90,33 +95,54 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         initialValue = DeviceSensorState()
     )
 
-    // Debounced + hysteresis ambient light detector so brief hand shadows never cause abrupt flashing
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val debouncedDarkFlow: StateFlow<Boolean> = combine(prefsFlow, sensorsFlow) { prefs, sensors ->
-        Triple(prefs.nightModeOption, prefs.nightModeLuxThreshold, sensors)
-    }.distinctUntilChanged().transformLatest { (option, threshold, sensors) ->
+    // PERF-02 fix: derive wantsDark purely from lux + hysteresis, deduplicate with
+    // distinctUntilChanged() BEFORE transformLatest so normal sensor noise (4.0 <-> 4.5 lux)
+    // or unrelated battery/orientation updates never reset the 2.5s debounce!
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val debouncedDarkFlow: StateFlow<Boolean> = combine(
+        loadedPrefsFlow.map { Triple(it.prefs.nightModeOption, it.prefs.nightModeLuxThreshold, it.loaded) }.distinctUntilChanged(),
+        sensorsFlow.map { it.hasLightSensor to it.ambientLux }.distinctUntilChanged()
+    ) { (option, threshold, _), (hasLightSensor, ambientLux) ->
         when (option) {
-            NightModeOption.ALWAYS_ON -> emit(true)
-            NightModeOption.OFF -> emit(false)
+            NightModeOption.ALWAYS_ON -> DarkIntent.IMMEDIATE_DARK
+            NightModeOption.OFF -> DarkIntent.IMMEDIATE_BRIGHT
             NightModeOption.AUTO -> {
-                if (!sensors.hasLightSensor) {
-                    emit(false)
+                if (!hasLightSensor) {
+                    DarkIntent.IMMEDIATE_BRIGHT
                 } else {
                     val currentlyDark = _lastStableDark.value
-                    val hysteresisExit = threshold + 8f
                     val wantsDark = if (currentlyDark) {
-                        sensors.ambientLux < hysteresisExit
+                        ambientLux < (threshold + 8f)
                     } else {
-                        sensors.ambientLux <= threshold
+                        ambientLux <= threshold
                     }
-                    if (wantsDark != currentlyDark) {
-                        delay(if (wantsDark) 2_500L else 1_400L)
-                        _lastStableDark.value = wantsDark
-                        emit(wantsDark)
-                    } else {
-                        emit(currentlyDark)
-                    }
+                    if (wantsDark) DarkIntent.DEBOUNCE_DARK else DarkIntent.DEBOUNCE_BRIGHT
                 }
+            }
+        }
+    }.distinctUntilChanged().transformLatest { intent ->
+        when (intent) {
+            DarkIntent.IMMEDIATE_DARK -> {
+                _lastStableDark.value = true
+                emit(true)
+            }
+            DarkIntent.IMMEDIATE_BRIGHT -> {
+                _lastStableDark.value = false
+                emit(false)
+            }
+            DarkIntent.DEBOUNCE_DARK -> {
+                if (!_lastStableDark.value) {
+                    delay(2_500L)
+                    _lastStableDark.value = true
+                }
+                emit(true)
+            }
+            DarkIntent.DEBOUNCE_BRIGHT -> {
+                if (_lastStableDark.value) {
+                    delay(1_400L)
+                    _lastStableDark.value = false
+                }
+                emit(false)
             }
         }
     }.stateIn(
@@ -135,14 +161,16 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
     }
 
     val uiState: StateFlow<StandByUiState> = combine(
-        prefsFlow,
+        loadedPrefsFlow,
         sensorsFlow,
-        _tools,
+        toolsEngine.state,
         _weather,
         debouncedDarkFlow,
         liveHubFlow
     ) { values ->
-        val prefs = values[0] as StandByPreferences
+        val loaded = values[0] as LoadedPrefs
+        val prefs = loaded.prefs
+        val prefsLoaded = loaded.loaded
         val sensors = values[1] as DeviceSensorState
         val toolsState = values[2] as InteractiveToolsState
         val weatherState = values[3] as WeatherState
@@ -151,6 +179,7 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         val redTintActive = isDark && prefs.redTintInNightMode
         StandByUiState(
             preferences = prefs,
+            preferencesLoaded = prefsLoaded,
             sensors = sensors,
             tools = toolsState,
             weather = weatherState,
@@ -164,46 +193,16 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = StandByUiState()
+        initialValue = StandByUiState(tools = toolsEngine.snapshot())
     )
 
     init {
-        // Focus timer ticker (1 second resolution)
-        viewModelScope.launch {
-            while (true) {
-                delay(1_000L)
-                _tools.update { state ->
-                    if (state.isTimerRunning && state.timerRemainingSeconds > 0) {
-                        val next = state.timerRemainingSeconds - 1
-                        state.copy(
-                            timerRemainingSeconds = next,
-                            isTimerRunning = next > 0
-                        )
-                    } else {
-                        state
-                    }
-                }
-            }
-        }
-
-        // Stopwatch ticker (100ms resolution for smooth tenths)
-        viewModelScope.launch {
-            while (true) {
-                delay(100L)
-                _tools.update { state ->
-                    if (state.isStopwatchRunning) {
-                        state.copy(stopwatchMillis = state.stopwatchMillis + 100L)
-                    } else {
-                        state
-                    }
-                }
-            }
-        }
+        ensureToolsTickerIfNeeded()
 
         // Live Weather fetcher: refreshes when city changes and periodically every 20 minutes
         viewModelScope.launch {
-            prefsFlow
-                .map { Triple(it.weatherCityName, it.weatherLat, it.weatherLon) }
+            loadedPrefsFlow
+                .map { Triple(it.prefs.weatherCityName, it.prefs.weatherLat, it.prefs.weatherLon) }
                 .distinctUntilChanged()
                 .collect { (city, lat, lon) ->
                     refreshWeatherNow(city, lat, lon)
@@ -212,9 +211,27 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             while (true) {
                 delay(20 * 60 * 1_000L)
-                val p = prefsFlow.value
+                val p = loadedPrefsFlow.value.prefs
                 refreshWeatherNow(p.weatherCityName, p.weatherLat, p.weatherLon)
             }
+        }
+    }
+
+    private fun ensureToolsTickerIfNeeded() {
+        if (!toolsEngine.hasActiveClock) {
+            activeToolsTickerJob?.cancel()
+            activeToolsTickerJob = null
+            return
+        }
+        if (activeToolsTickerJob?.isActive == true) return
+        activeToolsTickerJob = viewModelScope.launch {
+            while (toolsEngine.hasActiveClock) {
+                toolsEngine.refresh()
+                val stepMs = if (toolsEngine.state.value.isStopwatchRunning) 100L else 500L
+                delay(stepMs)
+            }
+            toolsEngine.refresh()
+            activeToolsTickerJob = null
         }
     }
 
@@ -247,7 +264,8 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
     // --- Smart Stack Editor mutations ---
 
     fun toggleWidgetInStack(isLeftStack: Boolean, widget: WidgetType) = viewModelScope.launch {
-        val current = if (isLeftStack) prefsFlow.value.leftWidgetOrder else prefsFlow.value.rightWidgetOrder
+        val currentPrefs = repository.preferencesFlow.first()
+        val current = if (isLeftStack) currentPrefs.leftWidgetOrder else currentPrefs.rightWidgetOrder
         val updated = if (widget in current) {
             if (current.size <= 1) current else current - widget
         } else {
@@ -258,7 +276,8 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun moveWidgetInStack(isLeftStack: Boolean, widget: WidgetType, moveUp: Boolean) = viewModelScope.launch {
-        val current = (if (isLeftStack) prefsFlow.value.leftWidgetOrder else prefsFlow.value.rightWidgetOrder).toMutableList()
+        val currentPrefs = repository.preferencesFlow.first()
+        val current = (if (isLeftStack) currentPrefs.leftWidgetOrder else currentPrefs.rightWidgetOrder).toMutableList()
         val index = current.indexOf(widget)
         if (index == -1) return@launch
         val target = if (moveUp) index - 1 else index + 1
@@ -311,16 +330,16 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         repository.setDimBrightnessInNightMode(enabled)
     }
 
-    fun setAutoLaunchOnLandscapeCharge(enabled: Boolean) = viewModelScope.launch {
-        repository.setAutoLaunchOnLandscapeCharge(enabled)
-    }
-
     fun setLiveAlertsEnabled(enabled: Boolean) = viewModelScope.launch {
         repository.setLiveAlertsEnabled(enabled)
     }
 
     fun setHideAlertContentWhenLocked(enabled: Boolean) = viewModelScope.launch {
         repository.setHideAlertContentWhenLocked(enabled)
+    }
+
+    fun setShowPhotosWhenLocked(enabled: Boolean) = viewModelScope.launch {
+        repository.setShowPhotosWhenLocked(enabled)
     }
 
     fun setBackgroundAutoTriggerEnabled(enabled: Boolean, hasOverlayPermission: Boolean) = viewModelScope.launch {
@@ -333,10 +352,17 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun syncMonitorService(hasOverlayPermission: Boolean) {
+    /**
+     * BUG-08 fix: always read persisted DataStore preference via first() before starting
+     * StandByMonitorService, never relying on the initial default uiState.value.
+     */
+    fun syncMonitorService(hasOverlayPermission: Boolean) = viewModelScope.launch {
+        val prefs = repository.preferencesFlow.first()
         val app = getApplication<Application>()
-        if (uiState.value.preferences.backgroundAutoTriggerEnabled && hasOverlayPermission) {
+        if (prefs.backgroundAutoTriggerEnabled && hasOverlayPermission) {
             StandByMonitorService.start(app)
+        } else {
+            StandByMonitorService.stop(app)
         }
     }
 
@@ -387,10 +413,35 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         repository.setPhotoFraming(uri, framing)
     }
 
+    /**
+     * SEC-02 fix: deletes private copies AND releases all persisted ContentResolver URI grants.
+     */
     fun clearPhotos() = viewModelScope.launch {
+        val app = getApplication<Application>()
+        val resolver = app.contentResolver
+        val existingUris = repository.preferencesFlow.first().photoUris
+
         withContext(Dispatchers.IO) {
-            val photosDir = File(getApplication<Application>().filesDir, "standby_photos")
+            val photosDir = File(app.filesDir, "standby_photos")
             photosDir.listFiles()?.forEach { runCatching { it.delete() } }
+
+            // Release any persisted URI permissions granted to this app
+            val toRelease = buildSet {
+                existingUris.forEach { raw ->
+                    runCatching { Uri.parse(raw) }.getOrNull()?.let { add(it) }
+                }
+                runCatching { resolver.persistedUriPermissions }.getOrNull()?.forEach { perm ->
+                    add(perm.uri)
+                }
+            }
+            toRelease.forEach { uri ->
+                runCatching {
+                    resolver.releasePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
         }
         repository.setPhotoUris(emptyList())
         repository.clearPhotoFraming()
@@ -422,42 +473,44 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
         Uri.fromFile(outFile).toString()
     }.getOrNull()
 
-    // --- Interactive Focus Timer controls ---
+    // --- Interactive Focus Timer & Stopwatch controls (backed by monotonic StandByToolsStore) ---
 
     fun toggleTimer() {
-        _tools.update { state ->
-            if (state.timerRemainingSeconds <= 0) {
-                state.copy(timerRemainingSeconds = state.timerTotalSeconds, isTimerRunning = true)
-            } else {
-                state.copy(isTimerRunning = !state.isTimerRunning)
-            }
-        }
+        toolsEngine.toggleTimer()
+        ensureToolsTickerIfNeeded()
     }
 
     fun resetTimer() {
-        _tools.update { it.copy(timerRemainingSeconds = it.timerTotalSeconds, isTimerRunning = false) }
+        toolsEngine.resetTimer()
+        ensureToolsTickerIfNeeded()
     }
 
     fun adjustTimerMinutes(deltaMinutes: Int) {
-        _tools.update { state ->
-            val newTotal = (state.timerTotalSeconds + deltaMinutes * 60).coerceIn(60, 120 * 60)
-            state.copy(
-                timerTotalSeconds = newTotal,
-                timerRemainingSeconds = newTotal,
-                isTimerRunning = false
-            )
-        }
+        toolsEngine.adjustTimerMinutes(deltaMinutes)
+        ensureToolsTickerIfNeeded()
     }
 
-    // --- Interactive Stopwatch controls ---
-
     fun toggleStopwatch() {
-        _tools.update { it.copy(isStopwatchRunning = !it.isStopwatchRunning) }
+        toolsEngine.toggleStopwatch()
+        ensureToolsTickerIfNeeded()
     }
 
     fun resetStopwatch() {
-        _tools.update { it.copy(stopwatchMillis = 0L, isStopwatchRunning = false) }
+        toolsEngine.resetStopwatch()
+        ensureToolsTickerIfNeeded()
     }
+
+    private enum class DarkIntent {
+        IMMEDIATE_DARK,
+        IMMEDIATE_BRIGHT,
+        DEBOUNCE_DARK,
+        DEBOUNCE_BRIGHT
+    }
+
+    private data class LoadedPrefs(
+        val prefs: StandByPreferences,
+        val loaded: Boolean
+    )
 
     private data class LiveHubBundle(
         val nowPlaying: NowPlayingState,

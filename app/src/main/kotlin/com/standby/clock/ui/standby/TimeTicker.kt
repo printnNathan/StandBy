@@ -5,22 +5,52 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import kotlinx.coroutines.delay
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/**
+ * PERF-01 fix: ticks at most once per second, aligned precisely to the second boundary,
+ * and read only inside leaf clock composables so HorizontalPager / HUD never recompose.
+ */
 @Composable
-fun rememberCurrentDateTime(refreshMs: Long = 200L): State<LocalDateTime> {
+fun rememberSecondTickDateTime(): State<LocalDateTime> {
     val state = remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(refreshMs) {
+    LaunchedEffect(Unit) {
         while (true) {
-            state.value = LocalDateTime.now()
-            delay(refreshMs)
+            val now = LocalDateTime.now()
+            state.value = now
+            val millisPastSecond = (now.nano / 1_000_000L).coerceIn(0L, 999L)
+            val delayMs = (1_000L - millisPastSecond).coerceIn(50L, 1_000L)
+            delay(delayMs)
         }
     }
     return state
 }
+
+/**
+ * Used exclusively by smooth-hand analog / chrono clocks when seconds are enabled.
+ */
+@Composable
+fun rememberSmoothClockDateTime(smooth: Boolean): State<LocalDateTime> {
+    if (!smooth) return rememberSecondTickDateTime()
+    val state = remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            withFrameMillis {
+                state.value = LocalDateTime.now()
+            }
+            // ~20 fps is visually indistinguishable for sweeping clock hands while using 1/3 the CPU of 60 fps
+            delay(48L)
+        }
+    }
+    return state
+}
+
+@Composable
+fun rememberCurrentDateTime(): State<LocalDateTime> = rememberSecondTickDateTime()
 
 fun LocalDateTime.formatHours(use24Hour: Boolean): String {
     val h = if (use24Hour) {

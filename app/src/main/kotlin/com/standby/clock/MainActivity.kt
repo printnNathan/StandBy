@@ -22,9 +22,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.standby.clock.data.StandByMode
 import com.standby.clock.engine.StandByNotificationListenerService
+import com.standby.clock.engine.StandBySessionTracker
 import com.standby.clock.ui.StandByViewModel
 import com.standby.clock.ui.dashboard.SetupDashboardScreen
 import com.standby.clock.ui.theme.StandByTheme
@@ -153,6 +155,7 @@ class MainActivity : ComponentActivity() {
                     onSetRequireProppedUp = viewModel::setRequireProppedUpAngle,
                     onSetLiveAlertsEnabled = viewModel::setLiveAlertsEnabled,
                     onSetHideAlertContentWhenLocked = viewModel::setHideAlertContentWhenLocked,
+                    onSetShowPhotosWhenLocked = viewModel::setShowPhotosWhenLocked,
                     onSelectWeatherCity = viewModel::selectWeatherCity,
                     onSearchWeatherCity = viewModel::searchAndSetWeatherCity,
                     onToggleWidgetInStack = viewModel::toggleWidgetInStack,
@@ -186,10 +189,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        StandBySessionTracker.isMainAppForeground = true
         refreshPermissions()
         if (hasOverlayPermission.value) {
             viewModel.syncMonitorService(true)
         }
+    }
+
+    override fun onPause() {
+        StandBySessionTracker.isMainAppForeground = false
+        super.onPause()
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -229,7 +238,7 @@ class MainActivity : ComponentActivity() {
     private fun openOverlayPermissionSettings() {
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:$packageName")
+            "package:$packageName".toUri()
         )
         runCatching { startActivity(intent) }
     }
@@ -237,7 +246,7 @@ class MainActivity : ComponentActivity() {
     private fun openAppInfoSettings() {
         val intent = Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:$packageName")
+            "package:$packageName".toUri()
         )
         runCatching { startActivity(intent) }
     }
