@@ -55,7 +55,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +80,8 @@ import com.standby.clock.data.StandByPalettes
 import com.standby.clock.engine.StandByMediaAndAlertsHub
 import com.standby.clock.ui.StandByUiState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
@@ -137,6 +141,9 @@ fun StandByExperienceScreen(
     val modes = StandByMode.entries
     val initialPage = modes.indexOf(prefs.defaultMode).coerceAtLeast(0)
     val horizontalPagerState = rememberPagerState(initialPage = initialPage) { modes.size }
+    val currentSavedMode by rememberUpdatedState(prefs.defaultMode)
+    val currentOnSelectMode by rememberUpdatedState(onSelectMode)
+    var isProgrammaticModeScroll by remember { mutableStateOf(false) }
 
     var showHud by remember { mutableStateOf(false) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
@@ -153,12 +160,32 @@ fun StandByExperienceScreen(
         }
     }
 
-    // Persist chosen mode as the user swipes horizontally between Widgets / Photos / Clocks
-    LaunchedEffect(horizontalPagerState.settledPage) {
-        val settled = modes[horizontalPagerState.settledPage]
-        if (settled != prefs.defaultMode && !isSecurelyLocked) {
-            onSelectMode(settled)
+    // Sync external defaultMode changes (e.g. from Dashboard or reused StandByActivity via onNewIntent) -> Pager
+    LaunchedEffect(prefs.defaultMode) {
+        val target = modes.indexOf(prefs.defaultMode).coerceAtLeast(0)
+        if (horizontalPagerState.currentPage != target && !horizontalPagerState.isScrollInProgress) {
+            isProgrammaticModeScroll = true
+            try {
+                horizontalPagerState.scrollToPage(target)
+            } finally {
+                isProgrammaticModeScroll = false
+            }
         }
+    }
+
+    // Persist chosen mode immediately as the user swipes horizontally between Widgets / Photos / Clocks
+    // (remembering last viewed StandBy mode/clock works on lockscreen just like iOS StandBy)
+    LaunchedEffect(horizontalPagerState) {
+        snapshotFlow { horizontalPagerState.currentPage }
+            .drop(1)
+            .distinctUntilChanged()
+            .collect { page ->
+                if (isProgrammaticModeScroll) return@collect
+                val selectedMode = modes[page]
+                if (selectedMode != currentSavedMode) {
+                    currentOnSelectMode(selectedMode)
+                }
+            }
     }
 
     // Auto-hide minimal floating HUD after 4 seconds
@@ -296,9 +323,7 @@ fun StandByExperienceScreen(
                             preferences = prefs,
                             sensors = uiState.sensors,
                             isNightMode = isNightMode,
-                            onClockStyleChanged = { style ->
-                                if (!isSecurelyLocked) onSelectClockStyle(style)
-                            }
+                            onClockStyleChanged = onSelectClockStyle
                         )
                     }
                 }
@@ -423,7 +448,15 @@ fun StandByExperienceScreen(
                                     else Color.Transparent
                                 )
                                 .clickable {
-                                    scope.launch { horizontalPagerState.animateScrollToPage(idx) }
+                                    onSelectMode(mode)
+                                    scope.launch {
+                                        isProgrammaticModeScroll = true
+                                        try {
+                                            horizontalPagerState.animateScrollToPage(idx)
+                                        } finally {
+                                            isProgrammaticModeScroll = false
+                                        }
+                                    }
                                 }
                                 .padding(horizontal = 14.dp, vertical = 7.dp)
                         ) {

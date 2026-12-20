@@ -16,6 +16,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.standby.clock.MainActivity
 import com.standby.clock.PhotoPickerBridgeActivity
 import com.standby.clock.StandByActivity
+import com.standby.clock.data.ClockStyle
+import com.standby.clock.data.StandByMode
 import com.standby.clock.data.StandByPreferences
 import com.standby.clock.data.StandByPreferencesRepository
 import com.standby.clock.data.WidgetType
@@ -246,5 +248,20 @@ class SecurityAndV11AuditTest {
             "Actual package listener should be detected as enabled",
             StandByNotificationListenerService.isNotificationAccessEnabled(app)
         )
+    }
+
+    @Test
+    fun clockStyleAndMode_persistAcrossViewModelRecreations() {
+        val vm1 = StandByViewModel(app)
+        runBlocking {
+            vm1.setDefaultMode(StandByMode.CLOCKS).join()
+            vm1.setClockStyle(ClockStyle.PIXEL_MATRIX).join()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val freshRepo = StandByPreferencesRepository(app)
+        val restored = runBlocking { freshRepo.preferencesFlow.first() }
+        assertEquals(StandByMode.CLOCKS, restored.defaultMode)
+        assertEquals(ClockStyle.PIXEL_MATRIX, restored.clockStyle)
     }
 }

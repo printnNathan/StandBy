@@ -41,6 +41,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,20 +87,36 @@ fun ClocksModeScreen(
     val initialIndex = styles.indexOf(preferences.clockStyle).coerceAtLeast(0)
     val pagerState = rememberPagerState(initialPage = initialIndex) { styles.size }
     val haptic = LocalHapticFeedback.current
+    val currentSavedStyle by rememberUpdatedState(preferences.clockStyle)
+    val currentOnStyleChanged by rememberUpdatedState(onClockStyleChanged)
+    var isProgrammaticScroll by remember { mutableStateOf(false) }
 
+    // Sync external clock style changes (Dashboard / Customization Panel / reused Activity) -> Pager
     LaunchedEffect(preferences.clockStyle) {
         val target = styles.indexOf(preferences.clockStyle).coerceAtLeast(0)
         if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(target)
+            isProgrammaticScroll = true
+            try {
+                pagerState.animateScrollToPage(target)
+            } finally {
+                isProgrammaticScroll = false
+            }
         }
     }
 
-    LaunchedEffect(pagerState.settledPage) {
-        val settledStyle = styles[pagerState.settledPage]
-        if (settledStyle != preferences.clockStyle) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClockStyleChanged(settledStyle)
-        }
+    // Persist user vertical swipe immediately as soon as currentPage changes (ignoring initial composition & programmatic scroll)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .drop(1)
+            .distinctUntilChanged()
+            .collect { page ->
+                if (isProgrammaticScroll) return@collect
+                val selectedStyle = styles[page]
+                if (selectedStyle != currentSavedStyle) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnStyleChanged(selectedStyle)
+                }
+            }
     }
 
     val effectivePalette = if (isNightMode) StandByPalettes.NightRed else preferences.accentPalette

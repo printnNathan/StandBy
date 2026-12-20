@@ -307,11 +307,11 @@ class StandByViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Preference mutations ---
 
-    fun setDefaultMode(mode: StandByMode) = viewModelScope.launch {
+    fun setDefaultMode(mode: StandByMode) = viewModelScope.launch(Dispatchers.IO) {
         repository.setDefaultMode(mode)
     }
 
-    fun setClockStyle(style: ClockStyle) = viewModelScope.launch {
+    fun setClockStyle(style: ClockStyle) = viewModelScope.launch(Dispatchers.IO) {
         repository.setClockStyle(style)
     }
 

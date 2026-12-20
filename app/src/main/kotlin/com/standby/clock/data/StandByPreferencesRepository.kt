@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private val Context.standByDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "standby_preferences"
@@ -88,15 +90,15 @@ class StandByPreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun setDefaultMode(mode: StandByMode) {
+    suspend fun setDefaultMode(mode: StandByMode) = withContext(NonCancellable) {
         context.standByDataStore.edit { it[Keys.DEFAULT_MODE] = mode.name }
     }
 
-    suspend fun setClockStyle(style: ClockStyle) {
+    suspend fun setClockStyle(style: ClockStyle) = withContext(NonCancellable) {
         context.standByDataStore.edit { it[Keys.CLOCK_STYLE] = style.name }
     }
 
-    suspend fun setAccentTheme(themeId: String) {
+    suspend fun setAccentTheme(themeId: String) = withContext(NonCancellable) {
         context.standByDataStore.edit { it[Keys.ACCENT_THEME_ID] = themeId }
     }
 
@@ -217,7 +219,7 @@ class StandByPreferencesRepository(private val context: Context) {
         context.standByDataStore.edit { it.remove(Keys.PHOTO_FRAMING) }
     }
 
-    suspend fun setAmbientWallpaperIndex(index: Int) {
+    suspend fun setAmbientWallpaperIndex(index: Int) = withContext(NonCancellable) {
         context.standByDataStore.edit { it[Keys.AMBIENT_WALLPAPER_INDEX] = index }
     }
 
